@@ -142,7 +142,8 @@ User-facing APIs should therefore reuse a long-running `ChromaRetriever` instead
 
 ### English turn latency
 
-`python -m eval.latency_en` times first turns through the streamed path. A cold first search makes four remote calls in a row: router, catalog parse, query embedding and rerank, then the composer streams. Two settings shape it:
+`python -m eval.latency_en` times first turns through the streamed path. A cold first search makes four remote calls in a row: router, catalog parse, query embedding and rerank, then the composer streams. Three settings shape it:
 
 - A conversation's first catalog search parses the shopper's own words. That parse starts as soon as the turn does, in parallel with the router (`query_prefetch`), so the search finds it ready instead of waiting for a second call.
 - `RERANK_BUDGET_MS` (default 2500, 0 to disable) caps how long a search waits for rerank scores. Past it the fused order stands, and a late answer still fills the rerank cache. The retrieval eval disables the cap.
+- With `BACKEND_WARMUP=1`, startup also warms the day's popular-search pool (`api/hot_queries.py`): `HOT_QUERY_POOL` terms (default 20) chosen by the date from the same brand/type candidates as before, run as first turns. Their cached answers live `HOT_QUERY_TTL_S` (default 25 h) instead of `LLM_CACHE_TTL`, and `/suggestions` samples only from that pool. A new day's pool is warmed when the date changes. `HOT_QUERY_WARMUP=0` turns this off; `/warmup` reports the last warm.

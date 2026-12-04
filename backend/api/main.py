@@ -33,7 +33,9 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from agent import conversation_digest, memory_service
+from api import hot_queries
 from api import products as products_router
+from api.hot_queries import _HOT_PAIRS_SQL, _hot_search_term  # noqa: F401 - imported by tests
 from catalog_config import PROFILE
 from i18n import en as english
 from i18n import is_english, t
@@ -372,6 +374,10 @@ def _warmup() -> None:
                 logger.warning("视觉索引预热跳过：%r", exc)
             _warmup_status.update(status="ready", message="Agent/SearchService warmup completed.")
             logger.info("Warmup done: models are hot.")
+            if os.getenv("HOT_QUERY_WARMUP", "1").strip().lower() not in {"0", "false", "no", "off"}:
+                # Today's popular searches answer from the caches; a new day's pool is warmed in turn.
+                threading.Thread(target=hot_queries.warm_daily, args=(_get_agent,),
+                                 name="hot-query-warmup", daemon=True).start()
         except Exception as exc:  # noqa: BLE001 - warmup must not prevent startup
             _warmup_status.update(status="failed", message=f"Warmup failed: {type(exc).__name__}: {exc}")
         logger.exception("Warmup failed; the service remains available but the first query will be slower")
@@ -402,8 +408,8 @@ def health() -> dict[str, str]:
 
 
 @app.get("/warmup")
-def warmup_status() -> dict[str, str]:
-    return dict(_warmup_status)
+def warmup_status() -> dict[str, Any]:
+    return {**_warmup_status, "hot_queries": dict(hot_queries.LAST_WARM)}
 
 
 @app.get("/llm/status")
@@ -956,36 +962,13 @@ def _home_entry_product(store: Any, interest: dict[str, Any]) -> Any:
     return store.get_product_detail(row["product_id"]) if row else None
 
 
-def _hot_search_term(brand: str, sub_category: str) -> str:
-    """拼热搜词。中英混排的品牌（"Apple 苹果"）只取一段；纯英文品牌（"The Ordinary"）不能截断。"""
-    parts = brand.split()
-    has_chinese = any("\u4e00" <= char <= "\u9fff" for char in brand)
-    if len(parts) > 1 and has_chinese:
-        return f"{parts[0]}{sub_category}"
-    return f"{brand} {sub_category}" if parts[-1:] and parts[-1].isascii() else f"{brand}{sub_category}"
-
-
-# Amazon has thousands of small or generic brands, so only well-reviewed pairs are suggested.
-_HOT_PAIRS_SQL = {
-    False: (
-        "SELECT DISTINCT brand, sub_category FROM products "
-        "WHERE status='active' AND brand <> '' AND sub_category <> ''"
-    ),
-    True: (
-        "SELECT p.brand, p.sub_category FROM products p "
-        "JOIN amazon_product_metadata a ON a.product_id = p.product_id "
-        "WHERE p.status='active' AND p.brand <> '' AND a.is_generic_brand = 0 "
-        "GROUP BY p.brand, p.sub_category HAVING SUM(a.rating_number) >= 5000"
-    ),
-}
-
-
 @app.get("/suggestions")
 def get_suggestions() -> dict[str, Any]:
     """Return empty-state home categories and dynamic popular searches.
 
-    Suggestions are sampled from real brand/subcategory combinations and rotate on each
-    request, ensuring each term maps to inventory.
+    Popular searches are real brand/subcategory combinations and bare subcategories, so each
+    maps to inventory. They rotate on each request within the day's pool, which startup warms
+    into the caches (see ``api.hot_queries``).
     """
     import random
 
@@ -1000,28 +983,8 @@ def get_suggestions() -> dict[str, Any]:
                 "GROUP BY category ORDER BY n DESC"
             ).fetchall()
         ]
-        # Real brand/subcategory combinations guaranteed to map to products.
-        pairs = [
-            (r["brand"], r["sub_category"])
-            for r in conn.execute(_HOT_PAIRS_SQL[PROFILE.search_backend == "catalog"]).fetchall()
-            if r["brand"].isascii()
-        ]
-        subcats = [
-            r["sub_category"]
-            for r in conn.execute(
-                "SELECT DISTINCT sub_category FROM products "
-                "WHERE status='active' AND sub_category <> ''"
-            ).fetchall()
-        ]
-
-    random.shuffle(pairs)
-    random.shuffle(subcats)
-    # Mix brand-specific terms with bare subcategories, all derived from inventory.
-    hot: list[str] = []
-    for brand, sub in pairs[:5]:
-        hot.append(_hot_search_term(brand, sub))
-    hot += subcats[:5]
-    random.shuffle(hot)
+    pool = hot_queries.daily_pool()
+    hot = random.sample(pool, min(8, len(pool)))
 
     return {
         "categories": cats,
