@@ -10,13 +10,30 @@ The English path includes keyword search and category filters, explicit USD budg
 
 The chat model reads each English turn: which tool to run and what it acts on (positions, cart action, quantity, size change, withdrawn conditions), plus the search text and filters. Without a model key, or with `CARTPILOT_AMAZON_LLM=0`, a first message runs a keyword search with rule-parsed filters and deterministic copy; follow-ups such as details, comparisons and cart actions ask the shopper to try again.
 
-Two offline evaluations score this reading without running tools: `python -m eval.query_understanding_eval` (search intent, add `--rules` for the fallback) and `python -m eval.routing_eval_en` (tool and arguments). Run them from `backend` with `CARTPILOT_CATALOG=amazon`; each costs one fast-model call per turn. To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Neither option changes the English lexical ranking baseline.
+Offline evaluations score this reading without running tools; see [Evaluations](#evaluations). To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Neither option changes the English lexical ranking baseline.
 
 The importer and `graph.build_graph` check every extracted attribute against its source text with the configured chat model, so building the catalog needs a model key. Rows that fail are kept in `attribute_rejections`, and results are cached in `attribute_verdicts.jsonl`. Pass `--off-peak` to wait for cheaper hours, or `--skip-verification` to the importer to publish rule-extracted attributes unchecked without a key.
 
 Use a different `CARTPILOT_AMAZON_DB` path when rebuilding a catalog. The importer refuses to overwrite an existing file. Rebuild Amazon-specific relevance labels before reporting retrieval improvements; the legacy demo labels refer to different product IDs.
 
 The [Amazon labeling pilot](../docs/amazon-labels.md) builds evidence-backed catalog attributes, English evaluation cases and separate demo SKU fixtures.
+
+### Evaluations
+
+Run from `backend` with `CARTPILOT_CATALOG=amazon`. Each writes a JSON report with `--out`.
+
+| Command | Scores | Paid calls |
+| --- | --- | --- |
+| `python -m eval.query_understanding_eval [--rules]` | Search intent of each turn: type, budget, brands, ingredients, measurements, devices, out-of-catalog | One fast-model call per turn (619 turns); none with `--rules` |
+| `python -m eval.routing_eval_en` | Tool and arguments for a message in a given state | One router call per case (228) |
+| `python -m eval.retrieval_ablation_en [--stages ...]` | Ranking, adding BM25, product vectors, review vectors, graph, rerank and confirmed attributes in turn | Embedding and rerank per query; `--stages bm25` is free |
+| `python -m eval.latency_en [--queries 30]` | Router, tool and composer time, and time to product cards and to first words, for first turns asked cold and again warm | A full streamed turn per cold query; warm turns mostly hit caches |
+
+`--set original` scores only the first 67 query and 59 routing cases (`amazon_original_ids.json`), whose labels have not changed, to compare with runs from that time.
+
+The hand-written sets (`amazon_query_cases.json`, `amazon_routing_cases.json`) are joined by generated ones from `python -m eval.build_amazon_cases`, which combines hand-written wording (`eval/amazon_case_phrases.py`) with catalog prices, brands and verified attributes. Rerun it after changing either; `--check` and a test fail on stale files. Every generated case has a `split`: inspect `dev` while tuning, and report `test`. Hand-written cases count as `dev`. Select with `--set legacy|generated|all`, `--split` and `--tag`.
+
+Model runs use only the primary provider (`LLM_FALLBACK_PROVIDERS` is cleared). A turn the model did not answer (timeout, error, a fallback to rules or to another provider) is counted in the report, and the command exits non-zero, because that turn was scored on something else. `--repeat N` asks the model again N times and reports the spread and the cases that changed. Set `MODEL_HTTP_TRANSPORT=curl` when Python cannot reach the provider but `curl` can.
 
 ## Setup
 

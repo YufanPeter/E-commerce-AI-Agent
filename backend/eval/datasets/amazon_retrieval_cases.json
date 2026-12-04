@@ -1,0 +1,2219 @@
+{
+ "description": "English retrieval queries for the Amazon catalog. 'criteria' says which products are relevant and the eval derives the labels from the catalog database: leaf type, max_usd against the lowest SKU price, brands, exclude_brands. For measurement and free_of only products with an observed listing value are judged and the rest of the leaf is unjudged; for feature a product is relevant only when its listing confirms the feature. relevant_at_build and unjudged_at_build record the counts when the file was built. Out-of-catalog queries must return nothing. Semantic queries have judgment 'pending' and are skipped until judged.",
+ "generator_sha256": "187202f56ad1435a3650396a9800780520b6182877f1125a446d678a498e42e8",
+ "catalog_sha256": "360d1e9fe061ad54a5899a183914da7139e86a31e45b056fb7ca768de72ef8f7",
+ "seed": 20261203,
+ "counts": {
+  "feature": {
+   "dev": 5,
+   "test": 5
+  },
+  "ingredient_free": {
+   "dev": 6,
+   "test": 6
+  },
+  "measurement": {
+   "dev": 13,
+   "test": 12
+  },
+  "out_of_catalog": {
+   "dev": 6,
+   "test": 6
+  },
+  "semantic": {
+   "dev": 15,
+   "test": 15
+  },
+  "type": {
+   "dev": 13,
+   "test": 12
+  },
+  "type_brand": {
+   "dev": 8,
+   "test": 7
+  },
+  "type_budget": {
+   "dev": 13,
+   "test": 12
+  },
+  "type_not_brand": {
+   "dev": 3,
+   "test": 2
+  }
+ },
+ "cases": [
+  {
+   "id": "r-type-artificial-flowers",
+   "tags": [
+    "type"
+   ],
+   "query": "artificial flowers",
+   "criteria": {
+    "leaf": "Artificial Flowers"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-pillowcases",
+   "tags": [
+    "type"
+   ],
+   "query": "pillowcases",
+   "criteria": {
+    "leaf": "Pillowcases"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-women-s-pendant-necklaces",
+   "tags": [
+    "type"
+   ],
+   "query": "pendant necklace",
+   "criteria": {
+    "leaf": "Women's Pendant Necklaces"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-balloons",
+   "tags": [
+    "type"
+   ],
+   "query": "balloons",
+   "criteria": {
+    "leaf": "Balloons"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-women-s-sunglasses",
+   "tags": [
+    "type"
+   ],
+   "query": "women's sunglasses",
+   "criteria": {
+    "leaf": "Women's Sunglasses"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-phone-screen-protectors",
+   "tags": [
+    "type"
+   ],
+   "query": "phone screen protector",
+   "criteria": {
+    "leaf": "Phone Screen Protectors"
+   },
+   "relevant_at_build": 99,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-serums",
+   "tags": [
+    "type"
+   ],
+   "query": "face serum",
+   "criteria": {
+    "leaf": "Serums"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-women-s-blouses",
+   "tags": [
+    "type"
+   ],
+   "query": "women's blouse",
+   "criteria": {
+    "leaf": "Women's Blouses"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-hdmi-cables",
+   "tags": [
+    "type"
+   ],
+   "query": "HDMI cable",
+   "criteria": {
+    "leaf": "HDMI Cables"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-computer-mice",
+   "tags": [
+    "type"
+   ],
+   "query": "computer mouse",
+   "criteria": {
+    "leaf": "Computer Mice"
+   },
+   "relevant_at_build": 101,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-usb-cables",
+   "tags": [
+    "type"
+   ],
+   "query": "USB-C cable",
+   "criteria": {
+    "leaf": "USB Cables"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-women-s-active-shorts",
+   "tags": [
+    "type"
+   ],
+   "query": "women's workout shorts",
+   "criteria": {
+    "leaf": "Women's Active Shorts"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-body-washes",
+   "tags": [
+    "type"
+   ],
+   "query": "body wash",
+   "criteria": {
+    "leaf": "Body Washes"
+   },
+   "relevant_at_build": 123,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-mascara",
+   "tags": [
+    "type"
+   ],
+   "query": "mascara",
+   "criteria": {
+    "leaf": "Mascara"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-face-moisturizers",
+   "tags": [
+    "type"
+   ],
+   "query": "face moisturizer",
+   "criteria": {
+    "leaf": "Face Moisturizers"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-bar-soaps",
+   "tags": [
+    "type"
+   ],
+   "query": "bar soap",
+   "criteria": {
+    "leaf": "Bar Soaps"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-picture-frames",
+   "tags": [
+    "type"
+   ],
+   "query": "picture frame",
+   "criteria": {
+    "leaf": "Picture Frames"
+   },
+   "relevant_at_build": 111,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-remote-controls",
+   "tags": [
+    "type"
+   ],
+   "query": "TV remote",
+   "criteria": {
+    "leaf": "Remote Controls"
+   },
+   "relevant_at_build": 109,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-women-s-t-shirts",
+   "tags": [
+    "type"
+   ],
+   "query": "women's t-shirt",
+   "criteria": {
+    "leaf": "Women's T-Shirts"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-posters-prints",
+   "tags": [
+    "type"
+   ],
+   "query": "poster",
+   "criteria": {
+    "leaf": "Posters & Prints"
+   },
+   "relevant_at_build": 122,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-men-s-wrist-watches",
+   "tags": [
+    "type"
+   ],
+   "query": "men's wrist watch",
+   "criteria": {
+    "leaf": "Men's Wrist Watches"
+   },
+   "relevant_at_build": 113,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-type-indoor-string-lights",
+   "tags": [
+    "type"
+   ],
+   "query": "string lights",
+   "criteria": {
+    "leaf": "Indoor String Lights"
+   },
+   "relevant_at_build": 121,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-false-lashes",
+   "tags": [
+    "type"
+   ],
+   "query": "false eyelashes",
+   "criteria": {
+    "leaf": "False Lashes"
+   },
+   "relevant_at_build": 120,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-bluetooth-speakers",
+   "tags": [
+    "type"
+   ],
+   "query": "bluetooth speaker",
+   "criteria": {
+    "leaf": "Bluetooth Speakers"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-type-women-s-slippers",
+   "tags": [
+    "type"
+   ],
+   "query": "women's slippers",
+   "criteria": {
+    "leaf": "Women's Slippers"
+   },
+   "relevant_at_build": 125,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-hair-brushes",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "hair brush under $10",
+   "criteria": {
+    "leaf": "Hair Brushes",
+    "max_usd": 10
+   },
+   "relevant_at_build": 62,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-men-s-athletic-socks",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "athletic socks under $20",
+   "criteria": {
+    "leaf": "Men's Athletic Socks",
+    "max_usd": 20
+   },
+   "relevant_at_build": 70,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-men-s-wallets",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "men's wallet under $20",
+   "criteria": {
+    "leaf": "Men's Wallets",
+    "max_usd": 20
+   },
+   "relevant_at_build": 60,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-usb-cables",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "USB-C cable under $10",
+   "criteria": {
+    "leaf": "USB Cables",
+    "max_usd": 10
+   },
+   "relevant_at_build": 63,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-women-s-casual-dresses",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "casual dress under $30",
+   "criteria": {
+    "leaf": "Women's Casual Dresses",
+    "max_usd": 30
+   },
+   "relevant_at_build": 64,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-women-s-tunics",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "tunic under $20",
+   "criteria": {
+    "leaf": "Women's Tunics",
+    "max_usd": 20
+   },
+   "relevant_at_build": 55,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-throw-pillow-covers",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "throw pillow covers under $15",
+   "criteria": {
+    "leaf": "Throw Pillow Covers",
+    "max_usd": 15
+   },
+   "relevant_at_build": 74,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-phone-car-mounts",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "phone car mount under $15",
+   "criteria": {
+    "leaf": "Phone Car Mounts",
+    "max_usd": 15
+   },
+   "relevant_at_build": 60,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-coffee-mugs",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "coffee mug under $15",
+   "criteria": {
+    "leaf": "Coffee Mugs",
+    "max_usd": 15
+   },
+   "relevant_at_build": 65,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-tablecloths",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "tablecloth under $20",
+   "criteria": {
+    "leaf": "Tablecloths",
+    "max_usd": 20
+   },
+   "relevant_at_build": 75,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-remote-controls",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "TV remote under $10",
+   "criteria": {
+    "leaf": "Remote Controls",
+    "max_usd": 10
+   },
+   "relevant_at_build": 74,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-women-s-everyday-bras",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "everyday bra under $30",
+   "criteria": {
+    "leaf": "Women's Everyday Bras",
+    "max_usd": 30
+   },
+   "relevant_at_build": 83,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-women-s-blouses",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "women's blouse under $20",
+   "criteria": {
+    "leaf": "Women's Blouses",
+    "max_usd": 20
+   },
+   "relevant_at_build": 32,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-artificial-flowers",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "artificial flowers under $15",
+   "criteria": {
+    "leaf": "Artificial Flowers",
+    "max_usd": 15
+   },
+   "relevant_at_build": 48,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-throw-blankets",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "throw blanket under $30",
+   "criteria": {
+    "leaf": "Throw Blankets",
+    "max_usd": 30
+   },
+   "relevant_at_build": 67,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-women-s-t-shirts",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "women's t-shirt under $20",
+   "criteria": {
+    "leaf": "Women's T-Shirts",
+    "max_usd": 20
+   },
+   "relevant_at_build": 94,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-women-s-sunglasses",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "women's sunglasses under $15",
+   "criteria": {
+    "leaf": "Women's Sunglasses",
+    "max_usd": 15
+   },
+   "relevant_at_build": 63,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-women-s-hoodies",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "women's hoodie under $30",
+   "criteria": {
+    "leaf": "Women's Hoodies",
+    "max_usd": 30
+   },
+   "relevant_at_build": 88,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-skillets",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "skillet under $40",
+   "criteria": {
+    "leaf": "Skillets",
+    "max_usd": 40
+   },
+   "relevant_at_build": 59,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-lightning-cables",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "lightning cable under $10",
+   "criteria": {
+    "leaf": "Lightning Cables",
+    "max_usd": 10
+   },
+   "relevant_at_build": 56,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-body-sunscreens",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "body sunscreen under $20",
+   "criteria": {
+    "leaf": "Body Sunscreens",
+    "max_usd": 20
+   },
+   "relevant_at_build": 78,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-bluetooth-speakers",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "bluetooth speaker under $70",
+   "criteria": {
+    "leaf": "Bluetooth Speakers",
+    "max_usd": 70
+   },
+   "relevant_at_build": 65,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-food-container-sets",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "food storage containers under $20",
+   "criteria": {
+    "leaf": "Food Container Sets",
+    "max_usd": 20
+   },
+   "relevant_at_build": 44,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-budget-usb-flash-drives",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "USB flash drive under $20",
+   "criteria": {
+    "leaf": "USB Flash Drives",
+    "max_usd": 20
+   },
+   "relevant_at_build": 60,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-budget-hair-gels",
+   "tags": [
+    "type_budget"
+   ],
+   "query": "hair gel under $15",
+   "criteria": {
+    "leaf": "Hair Gels",
+    "max_usd": 15
+   },
+   "relevant_at_build": 64,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-body-lotions",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Eucerin body lotion",
+   "criteria": {
+    "leaf": "Body Lotions",
+    "brands": [
+     "Eucerin"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-hair-extensions",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Freetress hair extensions",
+   "criteria": {
+    "leaf": "Hair Extensions",
+    "brands": [
+     "Freetress"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-earbud-headphones",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Bose earbuds",
+   "criteria": {
+    "leaf": "Earbud Headphones",
+    "brands": [
+     "Bose"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-conditioners",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Salerm hair conditioner",
+   "criteria": {
+    "leaf": "Conditioners",
+    "brands": [
+     "Salerm"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-tumblers-water-glasses",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Duralex drinking glasses",
+   "criteria": {
+    "leaf": "Tumblers & Water Glasses",
+    "brands": [
+     "Duralex"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-collectible-figurines",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "SWAROVSKI collectible figurine",
+   "criteria": {
+    "leaf": "Collectible Figurines",
+    "brands": [
+     "SWAROVSKI"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-women-s-eau-de-parfum",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "GIORGIO ARMANI women's perfume",
+   "criteria": {
+    "leaf": "Women's Eau de Parfum",
+    "brands": [
+     "GIORGIO ARMANI"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-phone-basic-cases",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "LifeProof slim phone case",
+   "criteria": {
+    "leaf": "Phone Basic Cases",
+    "brands": [
+     "LifeProof"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-hair-gels",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "John Frieda hair gel",
+   "criteria": {
+    "leaf": "Hair Gels",
+    "brands": [
+     "John Frieda"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-hair-brushes",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "REVLON hair brush",
+   "criteria": {
+    "leaf": "Hair Brushes",
+    "brands": [
+     "REVLON"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-remote-controls",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Logitech TV remote",
+   "criteria": {
+    "leaf": "Remote Controls",
+    "brands": [
+     "Logitech"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-mattresses",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Milliard mattress",
+   "criteria": {
+    "leaf": "Mattresses",
+    "brands": [
+     "Milliard"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-shampoos",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Nexxus shampoo",
+   "criteria": {
+    "leaf": "Shampoos",
+    "brands": [
+     "Nexxus"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-brand-hanging-ornaments",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "Old World Christmas hanging ornaments",
+   "criteria": {
+    "leaf": "Hanging Ornaments",
+    "brands": [
+     "Old World Christmas"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-brand-laptop-stands",
+   "tags": [
+    "type_brand"
+   ],
+   "query": "OMOTON laptop stand",
+   "criteria": {
+    "leaf": "Laptop Stands",
+    "brands": [
+     "OMOTON"
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-not-brand-men-s-button-down-shirts",
+   "tags": [
+    "type_not_brand"
+   ],
+   "query": "button-down shirt, not Port Authority",
+   "criteria": {
+    "leaf": "Men's Button-Down Shirts",
+    "exclude_brands": [
+     "Port Authority"
+    ]
+   },
+   "relevant_at_build": 120,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-not-brand-coffee-machines",
+   "tags": [
+    "type_not_brand"
+   ],
+   "query": "coffee maker, not KRUPS",
+   "criteria": {
+    "leaf": "Coffee Machines",
+    "exclude_brands": [
+     "KRUPS"
+    ]
+   },
+   "relevant_at_build": 120,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-not-brand-bed-pillows",
+   "tags": [
+    "type_not_brand"
+   ],
+   "query": "bed pillow, not Tempur-Pedic",
+   "criteria": {
+    "leaf": "Bed Pillows",
+    "exclude_brands": [
+     "Tempur-Pedic"
+    ]
+   },
+   "relevant_at_build": 120,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-not-brand-women-s-tunics",
+   "tags": [
+    "type_not_brand"
+   ],
+   "query": "tunic, not Made By Johnny",
+   "criteria": {
+    "leaf": "Women's Tunics",
+    "exclude_brands": [
+     "Made By Johnny"
+    ]
+   },
+   "relevant_at_build": 120,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-not-brand-throw-pillow-covers",
+   "tags": [
+    "type_not_brand"
+   ],
+   "query": "throw pillow covers, not Andreannie",
+   "criteria": {
+    "leaf": "Throw Pillow Covers",
+    "exclude_brands": [
+     "Andreannie"
+    ]
+   },
+   "relevant_at_build": 114,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-bluetooth-speakers-0",
+   "tags": [
+    "measurement"
+   ],
+   "query": "bluetooth speaker with at least 20 hours of battery",
+   "criteria": {
+    "leaf": "Bluetooth Speakers",
+    "numeric": [
+     "battery_hours",
+     ">=",
+     20
+    ]
+   },
+   "relevant_at_build": 12,
+   "unjudged_at_build": 101,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-bluetooth-speakers-1",
+   "tags": [
+    "measurement"
+   ],
+   "query": "bluetooth speaker with 12+ hours of playtime",
+   "criteria": {
+    "leaf": "Bluetooth Speakers",
+    "numeric": [
+     "battery_hours",
+     ">=",
+     12
+    ]
+   },
+   "relevant_at_build": 15,
+   "unjudged_at_build": 101,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-bluetooth-speakers-2",
+   "tags": [
+    "measurement"
+   ],
+   "query": "bluetooth speaker of at least 30 watts",
+   "criteria": {
+    "leaf": "Bluetooth Speakers",
+    "numeric": [
+     "wattage",
+     ">=",
+     30
+    ]
+   },
+   "relevant_at_build": 22,
+   "unjudged_at_build": 77,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-earbud-headphones-3",
+   "tags": [
+    "measurement"
+   ],
+   "query": "earbuds with at least 8 hours of battery life",
+   "criteria": {
+    "leaf": "Earbud Headphones",
+    "numeric": [
+     "battery_hours",
+     ">=",
+     8
+    ]
+   },
+   "relevant_at_build": 14,
+   "unjudged_at_build": 95,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-earbud-headphones-4",
+   "tags": [
+    "measurement"
+   ],
+   "query": "earbuds with a battery that lasts 24 hours or more",
+   "criteria": {
+    "leaf": "Earbud Headphones",
+    "numeric": [
+     "battery_hours",
+     ">=",
+     24
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 95,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-over-ear-headphones-6",
+   "tags": [
+    "measurement"
+   ],
+   "query": "over-ear headphones with at least 30 hours of battery",
+   "criteria": {
+    "leaf": "Over-Ear Headphones",
+    "numeric": [
+     "battery_hours",
+     ">=",
+     30
+    ]
+   },
+   "relevant_at_build": 4,
+   "unjudged_at_build": 115,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-wall-chargers-9",
+   "tags": [
+    "measurement"
+   ],
+   "query": "wall charger of at least 65W",
+   "criteria": {
+    "leaf": "Wall Chargers",
+    "numeric": [
+     "wattage",
+     ">=",
+     65
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 48,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-wall-chargers-10",
+   "tags": [
+    "measurement"
+   ],
+   "query": "wall charger with 20 watts or more",
+   "criteria": {
+    "leaf": "Wall Chargers",
+    "numeric": [
+     "wattage",
+     ">=",
+     20
+    ]
+   },
+   "relevant_at_build": 64,
+   "unjudged_at_build": 48,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-wall-chargers-11",
+   "tags": [
+    "measurement"
+   ],
+   "query": "wall charger of no more than 30W",
+   "criteria": {
+    "leaf": "Wall Chargers",
+    "numeric": [
+     "wattage",
+     "<=",
+     30
+    ]
+   },
+   "relevant_at_build": 62,
+   "unjudged_at_build": 48,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-micro-sd-cards-12",
+   "tags": [
+    "measurement"
+   ],
+   "query": "micro SD card of at least 128GB",
+   "criteria": {
+    "leaf": "Micro SD Cards",
+    "numeric": [
+     "storage_gb",
+     ">=",
+     128
+    ]
+   },
+   "relevant_at_build": 19,
+   "unjudged_at_build": 6,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-micro-sd-cards-13",
+   "tags": [
+    "measurement"
+   ],
+   "query": "micro SD card with 256 GB or more",
+   "criteria": {
+    "leaf": "Micro SD Cards",
+    "numeric": [
+     "storage_gb",
+     ">=",
+     256
+    ]
+   },
+   "relevant_at_build": 5,
+   "unjudged_at_build": 6,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-usb-flash-drives-15",
+   "tags": [
+    "measurement"
+   ],
+   "query": "USB flash drive of at least 64GB",
+   "criteria": {
+    "leaf": "USB Flash Drives",
+    "numeric": [
+     "storage_gb",
+     ">=",
+     64
+    ]
+   },
+   "relevant_at_build": 59,
+   "unjudged_at_build": 12,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-usb-flash-drives-16",
+   "tags": [
+    "measurement"
+   ],
+   "query": "USB flash drive of up to 32GB",
+   "criteria": {
+    "leaf": "USB Flash Drives",
+    "numeric": [
+     "storage_gb",
+     "<=",
+     32
+    ]
+   },
+   "relevant_at_build": 54,
+   "unjudged_at_build": 12,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-usb-cables-17",
+   "tags": [
+    "measurement"
+   ],
+   "query": "USB-C cable at least 6 ft long",
+   "criteria": {
+    "leaf": "USB Cables",
+    "numeric": [
+     "cable_length_ft",
+     ">=",
+     6
+    ]
+   },
+   "relevant_at_build": 54,
+   "unjudged_at_build": 32,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-usb-cables-18",
+   "tags": [
+    "measurement"
+   ],
+   "query": "USB-C cable that is 10 feet or longer",
+   "criteria": {
+    "leaf": "USB Cables",
+    "numeric": [
+     "cable_length_ft",
+     ">=",
+     10
+    ]
+   },
+   "relevant_at_build": 24,
+   "unjudged_at_build": 32,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-usb-cables-19",
+   "tags": [
+    "measurement"
+   ],
+   "query": "USB-C cable no longer than 3 ft",
+   "criteria": {
+    "leaf": "USB Cables",
+    "numeric": [
+     "cable_length_ft",
+     "<=",
+     3
+    ]
+   },
+   "relevant_at_build": 22,
+   "unjudged_at_build": 32,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-hdmi-cables-20",
+   "tags": [
+    "measurement"
+   ],
+   "query": "HDMI cable of at least 15 feet",
+   "criteria": {
+    "leaf": "HDMI Cables",
+    "numeric": [
+     "cable_length_ft",
+     ">=",
+     15
+    ]
+   },
+   "relevant_at_build": 22,
+   "unjudged_at_build": 21,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-lightning-cables-21",
+   "tags": [
+    "measurement"
+   ],
+   "query": "lightning cable at least 6 feet long",
+   "criteria": {
+    "leaf": "Lightning Cables",
+    "numeric": [
+     "cable_length_ft",
+     ">=",
+     6
+    ]
+   },
+   "relevant_at_build": 79,
+   "unjudged_at_build": 18,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-body-sunscreens-22",
+   "tags": [
+    "measurement"
+   ],
+   "query": "body sunscreen with SPF 50 or higher",
+   "criteria": {
+    "leaf": "Body Sunscreens",
+    "numeric": [
+     "spf",
+     ">=",
+     50
+    ]
+   },
+   "relevant_at_build": 56,
+   "unjudged_at_build": 11,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-body-sunscreens-23",
+   "tags": [
+    "measurement"
+   ],
+   "query": "body sunscreen with at least SPF 30",
+   "criteria": {
+    "leaf": "Body Sunscreens",
+    "numeric": [
+     "spf",
+     ">=",
+     30
+    ]
+   },
+   "relevant_at_build": 107,
+   "unjudged_at_build": 11,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-facial-sunscreens-24",
+   "tags": [
+    "measurement"
+   ],
+   "query": "facial sunscreen with SPF 30+",
+   "criteria": {
+    "leaf": "Facial Sunscreens",
+    "numeric": [
+     "spf",
+     ">=",
+     30
+    ]
+   },
+   "relevant_at_build": 101,
+   "unjudged_at_build": 16,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-facial-sunscreens-25",
+   "tags": [
+    "measurement"
+   ],
+   "query": "facial sunscreen with SPF 50 minimum",
+   "criteria": {
+    "leaf": "Facial Sunscreens",
+    "numeric": [
+     "spf",
+     ">=",
+     50
+    ]
+   },
+   "relevant_at_build": 45,
+   "unjudged_at_build": 16,
+   "split": "test"
+  },
+  {
+   "id": "r-measure-shampoos-26",
+   "tags": [
+    "measurement"
+   ],
+   "query": "shampoo with at least 500 ml",
+   "criteria": {
+    "leaf": "Shampoos",
+    "numeric": [
+     "volume_ml",
+     ">=",
+     500
+    ]
+   },
+   "relevant_at_build": 19,
+   "unjudged_at_build": 27,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-coffee-machines-28",
+   "tags": [
+    "measurement"
+   ],
+   "query": "coffee maker that makes at least 10 cups",
+   "criteria": {
+    "leaf": "Coffee Machines",
+    "numeric": [
+     "capacity_cups",
+     ">=",
+     10
+    ]
+   },
+   "relevant_at_build": 49,
+   "unjudged_at_build": 60,
+   "split": "dev"
+  },
+  {
+   "id": "r-measure-coffee-machines-29",
+   "tags": [
+    "measurement"
+   ],
+   "query": "coffee maker for 12 cups or more",
+   "criteria": {
+    "leaf": "Coffee Machines",
+    "numeric": [
+     "capacity_cups",
+     ">=",
+     12
+    ]
+   },
+   "relevant_at_build": 31,
+   "unjudged_at_build": 60,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-bar-soaps",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "fragrance-free bar soap",
+   "criteria": {
+    "leaf": "Bar Soaps",
+    "free_of": "fragrance"
+   },
+   "relevant_at_build": 3,
+   "unjudged_at_build": 121,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-body-lotions",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "fragrance-free body lotion",
+   "criteria": {
+    "leaf": "Body Lotions",
+    "free_of": "fragrance"
+   },
+   "relevant_at_build": 19,
+   "unjudged_at_build": 103,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-body-sunscreens",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "fragrance-free body sunscreen",
+   "criteria": {
+    "leaf": "Body Sunscreens",
+    "free_of": "fragrance"
+   },
+   "relevant_at_build": 24,
+   "unjudged_at_build": 99,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-body-washes",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "sulfate-free body wash",
+   "criteria": {
+    "leaf": "Body Washes",
+    "free_of": "sulfate"
+   },
+   "relevant_at_build": 3,
+   "unjudged_at_build": 120,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-conditioners",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "silicone-free hair conditioner",
+   "criteria": {
+    "leaf": "Conditioners",
+    "free_of": "silicone"
+   },
+   "relevant_at_build": 6,
+   "unjudged_at_build": 119,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-face-moisturizers",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "fragrance-free face moisturizer",
+   "criteria": {
+    "leaf": "Face Moisturizers",
+    "free_of": "fragrance"
+   },
+   "relevant_at_build": 10,
+   "unjudged_at_build": 115,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-facial-sunscreens",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "fragrance-free facial sunscreen",
+   "criteria": {
+    "leaf": "Facial Sunscreens",
+    "free_of": "fragrance"
+   },
+   "relevant_at_build": 12,
+   "unjudged_at_build": 110,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-food-container-sets",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "BPA-free food storage containers",
+   "criteria": {
+    "leaf": "Food Container Sets",
+    "free_of": "bpa"
+   },
+   "relevant_at_build": 69,
+   "unjudged_at_build": 41,
+   "split": "dev"
+  },
+  {
+   "id": "r-free-of-hair-gels",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "alcohol-free hair gel",
+   "criteria": {
+    "leaf": "Hair Gels",
+    "free_of": "alcohol"
+   },
+   "relevant_at_build": 9,
+   "unjudged_at_build": 115,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-mascara",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "paraben-free mascara",
+   "criteria": {
+    "leaf": "Mascara",
+    "free_of": "paraben"
+   },
+   "relevant_at_build": 6,
+   "unjudged_at_build": 118,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-shampoos",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "sulfate-free shampoo",
+   "criteria": {
+    "leaf": "Shampoos",
+    "free_of": "sulfate"
+   },
+   "relevant_at_build": 22,
+   "unjudged_at_build": 103,
+   "split": "test"
+  },
+  {
+   "id": "r-free-of-tumblers-water-glasses",
+   "tags": [
+    "ingredient_free"
+   ],
+   "query": "BPA-free drinking glasses",
+   "criteria": {
+    "leaf": "Tumblers & Water Glasses",
+    "free_of": "bpa"
+   },
+   "relevant_at_build": 57,
+   "unjudged_at_build": 55,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-waterproof-bluetooth-speaker",
+   "tags": [
+    "feature"
+   ],
+   "query": "waterproof bluetooth speaker",
+   "criteria": {
+    "leaf": "Bluetooth Speakers",
+    "feature": "waterproof"
+   },
+   "relevant_at_build": 68,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-noise-cancelling-over-ear-headphones",
+   "tags": [
+    "feature"
+   ],
+   "query": "noise cancelling over-ear headphones",
+   "criteria": {
+    "leaf": "Over-Ear Headphones",
+    "feature": "noise_cancelling"
+   },
+   "relevant_at_build": 30,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-feature-wireless-computer-mouse",
+   "tags": [
+    "feature"
+   ],
+   "query": "wireless computer mouse",
+   "criteria": {
+    "leaf": "Computer Mice",
+    "feature": "wireless"
+   },
+   "relevant_at_build": 81,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-stainless-steel-tumbler",
+   "tags": [
+    "feature"
+   ],
+   "query": "stainless steel tumbler",
+   "criteria": {
+    "leaf": "Tumblers & Water Glasses",
+    "feature": "stainless_steel"
+   },
+   "relevant_at_build": 64,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-100-cotton-bedding-set",
+   "tags": [
+    "feature"
+   ],
+   "query": "100% cotton bedding set",
+   "criteria": {
+    "leaf": "Bedding Sets",
+    "feature": "cotton"
+   },
+   "relevant_at_build": 54,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-leather-men-s-wallet",
+   "tags": [
+    "feature"
+   ],
+   "query": "leather men's wallet",
+   "criteria": {
+    "leaf": "Men's Wallets",
+    "feature": "leather"
+   },
+   "relevant_at_build": 104,
+   "unjudged_at_build": 0,
+   "split": "dev"
+  },
+  {
+   "id": "r-feature-memory-foam-bed-pillow",
+   "tags": [
+    "feature"
+   ],
+   "query": "memory foam bed pillow",
+   "criteria": {
+    "leaf": "Bed Pillows",
+    "feature": "memory_foam"
+   },
+   "relevant_at_build": 32,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-feature-non-stick-skillet",
+   "tags": [
+    "feature"
+   ],
+   "query": "non-stick skillet",
+   "criteria": {
+    "leaf": "Skillets",
+    "feature": "nonstick"
+   },
+   "relevant_at_build": 84,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-feature-fast-charging-wall-charger",
+   "tags": [
+    "feature"
+   ],
+   "query": "fast charging wall charger",
+   "criteria": {
+    "leaf": "Wall Chargers",
+    "feature": "fast_charging"
+   },
+   "relevant_at_build": 114,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-feature-usb-c-wall-charger",
+   "tags": [
+    "feature"
+   ],
+   "query": "USB-C wall charger",
+   "criteria": {
+    "leaf": "Wall Chargers",
+    "feature": "usb_c"
+   },
+   "relevant_at_build": 89,
+   "unjudged_at_build": 0,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-i-need-a-new-smartphone",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "I need a new smartphone",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-cat-food-for-an-older-cat",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "cat food for an older cat",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-blood-pressure-monitor-for-home-use",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "blood pressure monitor for home use",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-outside-a-non-slip-yoga-mat",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "a non-slip yoga mat",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-outside-diapers-for-a-newborn",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "diapers for a newborn",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-outside-a-tablet-for-my-kid",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "a tablet for my kid",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-lawn-mower",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "lawn mower",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-outside-guitar-strings",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "guitar strings",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-printer-ink-cartridges",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "printer ink cartridges",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-outside-an-office-chair",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "an office chair",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-camping-tent-for-4-people",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "camping tent for 4 people",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "test"
+  },
+  {
+   "id": "r-outside-a-microwave-oven",
+   "tags": [
+    "out_of_catalog"
+   ],
+   "query": "a microwave oven",
+   "criteria": null,
+   "out_of_catalog": true,
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-quiet-coffee-maker-for-a-small-apartment",
+   "tags": [
+    "semantic"
+   ],
+   "query": "quiet coffee maker for a small apartment",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-headphones-that-don-t-hurt-when-wearing-glasses",
+   "tags": [
+    "semantic"
+   ],
+   "query": "headphones that don't hurt when wearing glasses",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-speaker-loud-enough-for-a-backyard-party",
+   "tags": [
+    "semantic"
+   ],
+   "query": "speaker loud enough for a backyard party",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-moisturizer-that-doesn-t-feel-greasy",
+   "tags": [
+    "semantic"
+   ],
+   "query": "moisturizer that doesn't feel greasy",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-pillow-that-stays-cool-at-night",
+   "tags": [
+    "semantic"
+   ],
+   "query": "pillow that stays cool at night",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-mug-that-keeps-coffee-hot-for-a-long-time",
+   "tags": [
+    "semantic"
+   ],
+   "query": "mug that keeps coffee hot for a long time",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-running-shoes-for-flat-feet",
+   "tags": [
+    "semantic"
+   ],
+   "query": "running shoes for flat feet",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-sunscreen-that-doesn-t-leave-a-white-cast",
+   "tags": [
+    "semantic"
+   ],
+   "query": "sunscreen that doesn't leave a white cast",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-durable-phone-case-for-someone-who-drops-their-p",
+   "tags": [
+    "semantic"
+   ],
+   "query": "durable phone case for someone who drops their phone a lot",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-wall-charger-that-doesn-t-overheat",
+   "tags": [
+    "semantic"
+   ],
+   "query": "wall charger that doesn't overheat",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-earbuds-that-stay-in-during-workouts",
+   "tags": [
+    "semantic"
+   ],
+   "query": "earbuds that stay in during workouts",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-shampoo-for-thinning-hair",
+   "tags": [
+    "semantic"
+   ],
+   "query": "shampoo for thinning hair",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-soft-t-shirt-that-doesn-t-shrink",
+   "tags": [
+    "semantic"
+   ],
+   "query": "soft t-shirt that doesn't shrink",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-rug-that-is-easy-to-clean-with-pets",
+   "tags": [
+    "semantic"
+   ],
+   "query": "rug that is easy to clean with pets",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-skillet-that-works-on-induction",
+   "tags": [
+    "semantic"
+   ],
+   "query": "skillet that works on induction",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-blanket-that-doesn-t-shed",
+   "tags": [
+    "semantic"
+   ],
+   "query": "blanket that doesn't shed",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-smartwatch-with-accurate-heart-rate",
+   "tags": [
+    "semantic"
+   ],
+   "query": "smartwatch with accurate heart rate",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-mascara-that-doesn-t-smudge",
+   "tags": [
+    "semantic"
+   ],
+   "query": "mascara that doesn't smudge",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-curtains-that-really-block-light",
+   "tags": [
+    "semantic"
+   ],
+   "query": "curtains that really block light",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-comfortable-bra-without-underwire",
+   "tags": [
+    "semantic"
+   ],
+   "query": "comfortable bra without underwire",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-string-lights-with-a-remote",
+   "tags": [
+    "semantic"
+   ],
+   "query": "string lights with a remote",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-laptop-stand-that-is-sturdy",
+   "tags": [
+    "semantic"
+   ],
+   "query": "laptop stand that is sturdy",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-face-wash-for-sensitive-skin",
+   "tags": [
+    "semantic"
+   ],
+   "query": "face wash for sensitive skin",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-lightweight-sunglasses-that-don-t-slide-down",
+   "tags": [
+    "semantic"
+   ],
+   "query": "lightweight sunglasses that don't slide down",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-slippers-with-good-arch-support",
+   "tags": [
+    "semantic"
+   ],
+   "query": "slippers with good arch support",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-power-strip-with-surge-protection-for-a-gaming-s",
+   "tags": [
+    "semantic"
+   ],
+   "query": "power strip with surge protection for a gaming setup",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-body-wash-that-smells-nice-but-isn-t-overpowerin",
+   "tags": [
+    "semantic"
+   ],
+   "query": "body wash that smells nice but isn't overpowering",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-hair-brush-that-is-gentle-on-wet-hair",
+   "tags": [
+    "semantic"
+   ],
+   "query": "hair brush that is gentle on wet hair",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "dev"
+  },
+  {
+   "id": "r-semantic-flash-drive-that-is-fast-for-large-files",
+   "tags": [
+    "semantic"
+   ],
+   "query": "flash drive that is fast for large files",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  },
+  {
+   "id": "r-semantic-tumbler-that-fits-in-a-car-cup-holder",
+   "tags": [
+    "semantic"
+   ],
+   "query": "tumbler that fits in a car cup holder",
+   "criteria": null,
+   "judgment": "pending",
+   "split": "test"
+  }
+ ]
+}

@@ -1,0 +1,3288 @@
+{
+ "description": "Generated English routing cases; same fields as amazon_routing_cases.json. 'list' names a product list in fixtures.lists ('true' means speakers); 'trail' adds the fixtures.trail products, searches and conversations from earlier visits; history_item, history_search and history_conversation are 1-based positions in those lists, null meaning none. 'split' is dev or test.",
+ "generator_sha256": "187202f56ad1435a3650396a9800780520b6182877f1125a446d678a498e42e8",
+ "catalog_sha256": "360d1e9fe061ad54a5899a183914da7139e86a31e45b056fb7ca768de72ef8f7",
+ "seed": 20261203,
+ "counts": {
+  "accessories": {
+   "dev": 2,
+   "test": 1
+  },
+  "add_focus": {
+   "dev": 2,
+   "test": 2
+  },
+  "add_named": {
+   "dev": 2,
+   "test": 2
+  },
+  "add_ordinal": {
+   "dev": 4,
+   "test": 4
+  },
+  "add_quantity": {
+   "dev": 2,
+   "test": 2
+  },
+  "after_add": {
+   "dev": 3,
+   "test": 3
+  },
+  "buying_guide": {
+   "dev": 3,
+   "test": 3
+  },
+  "cart_plain": {
+   "dev": 4,
+   "test": 4
+  },
+  "cart_view": {
+   "dev": 3,
+   "test": 3
+  },
+  "clarify": {
+   "dev": 2,
+   "test": 2
+  },
+  "compare_named": {
+   "dev": 2,
+   "test": 2
+  },
+  "compare_ordinal": {
+   "dev": 2,
+   "test": 2
+  },
+  "compare_range": {
+   "dev": 2,
+   "test": 2
+  },
+  "detail_focus": {
+   "dev": 2,
+   "test": 2
+  },
+  "detail_named": {
+   "dev": 4,
+   "test": 4
+  },
+  "detail_next": {
+   "dev": 1,
+   "test": 1
+  },
+  "detail_ordinal": {
+   "dev": 6,
+   "test": 6
+  },
+  "detail_previous": {
+   "dev": 1,
+   "test": 1
+  },
+  "fallback": {
+   "dev": 3,
+   "test": 3
+  },
+  "first_search": {
+   "dev": 3,
+   "test": 3
+  },
+  "greeting": {
+   "dev": 1,
+   "test": 1
+  },
+  "history": {
+   "dev": 7,
+   "test": 7
+  },
+  "new_search": {
+   "dev": 2,
+   "test": 2
+  },
+  "pending_pick": {
+   "dev": 2,
+   "test": 1
+  },
+  "pending_sku": {
+   "dev": 4,
+   "test": 4
+  },
+  "refine_budget": {
+   "dev": 2,
+   "test": 2
+  },
+  "refine_cheaper": {
+   "dev": 2,
+   "test": 2
+  },
+  "refine_clear": {
+   "dev": 4,
+   "test": 3
+  },
+  "refine_feature": {
+   "dev": 2,
+   "test": 2
+  },
+  "similar": {
+   "dev": 2,
+   "test": 2
+  },
+  "similar_cheaper": {
+   "dev": 2,
+   "test": 2
+  }
+ },
+ "fixtures": {
+  "lists": {
+   "speakers": {
+    "query": "Bluetooth speakers",
+    "sub_category": "Bluetooth Speakers",
+    "noun": "Bluetooth speakers",
+    "items": [
+     [
+      "amz_B08JGPNLCY",
+      "Anker Soundcore 2 Bluetooth Speaker Bundle with Official Travel Case"
+     ],
+     [
+      "amz_B09MMWM2Y8",
+      "JBL FLIP 5, Waterproof Portable Bluetooth Speaker, Gray"
+     ],
+     [
+      "amz_B08MQF8J2R",
+      "Tribit (Upgrade) Home Bluetooth Speaker, 25W Powerful & Premium Sound with LCD Time Display"
+     ],
+     [
+      "amz_B00XJXR1J8",
+      "Sony SRSX55/BLK Powerful Portable Bluetooth Speaker (Black)"
+     ],
+     [
+      "amz_B081H6JDPP",
+      "Bose Home Speaker 450"
+     ]
+    ]
+   },
+   "headphones": {
+    "query": "over-ear headphones",
+    "sub_category": "Over-Ear Headphones",
+    "noun": "over-ear headphones",
+    "items": [
+     [
+      "amz_B0C5ZC7FWR",
+      "Sony WH-1000XM5 Wireless Industry Leading Headphones with Auto Noise Canceling Optimizer"
+     ],
+     [
+      "amz_B07X5F81JS",
+      "Bose Noise Cancelling Wireless Bluetooth Headphones 700, with Alexa Voice Control"
+     ],
+     [
+      "amz_B01JP436TS",
+      "Sennheiser HD 598 Cs Closed Back Headphone"
+     ],
+     [
+      "amz_B0BLG1T9CY",
+      "Soundcore by Anker Space Q45 Adaptive Active Noise Cancelling Headphones"
+     ],
+     [
+      "amz_B084CZX3T1",
+      "JBL Quantum 200 - Wired Over-Ear Gaming Headphones - Black, Large"
+     ]
+    ]
+   },
+   "coffee": {
+    "query": "coffee makers",
+    "sub_category": "Coffee Machines",
+    "noun": "coffee makers",
+    "items": [
+     [
+      "amz_B0BH7HRYZV",
+      "Cuisinart DCC-3200WP1 Perfectemp Coffee Maker, 14-Cup Glass, White"
+     ],
+     [
+      "amz_B0008JIW8U",
+      "Mr. Coffee 4-Cup Programmable Coffee Maker, Black (DRX5-RB)"
+     ],
+     [
+      "amz_B07N6VRNGR",
+      "BUNN CSB3TD Speed Brew High Altitude Coffee Maker, 10 Cup, Stainless Steel"
+     ],
+     [
+      "amz_B01E9C3M3Q",
+      "Keurig K50 The All Purposed Coffee Maker, 8 ounces, Black"
+     ],
+     [
+      "amz_B011EBK3QE",
+      "KRUPS Coffee Maker, Coffee Machine, LED Control Panel, 12 Cups, Black"
+     ]
+    ]
+   },
+   "running": {
+    "query": "men's running shoes",
+    "sub_category": "Men's Road Running Shoes",
+    "noun": "running shoes",
+    "items": [
+     [
+      "amz_B081T8YK5Z",
+      "Brooks Mens Ghost 12 Running Shoe"
+     ],
+     [
+      "amz_B07P5CRBDH",
+      "ASICS Men's Gel-Nimbus 21 Lite-Show Running Shoes"
+     ],
+     [
+      "amz_B0BHMR23MS",
+      "New Balance Men's Fresh Foam 1080 V11 Running Shoe"
+     ],
+     [
+      "amz_B00RK34LGO",
+      "Saucony Men's Kinvara 6 Running Shoe"
+     ],
+     [
+      "amz_B08GQ614CS",
+      "HOKA ONE ONE Men's Bondi 7 Running Shoe"
+     ]
+    ]
+   }
+  },
+  "tshirt": [
+   "amz_B0921Z1N86",
+   "Champion mens Cp15"
+  ],
+  "cart": [
+   [
+    "amz_B08JGPNLCY",
+    "Anker Soundcore 2 Bluetooth Speaker Bundle with Official Travel Case"
+   ],
+   [
+    "amz_B0921Z1N86",
+    "Champion mens Cp15"
+   ]
+  ],
+  "trail": {
+   "products": [
+    {
+     "product_id": "amz_B09MMWM2Y8",
+     "title": "JBL FLIP 5, Waterproof Portable Bluetooth Speaker, Gray",
+     "action": "bought",
+     "at": "2026-11-28"
+    },
+    {
+     "product_id": "amz_B07X5F81JS",
+     "title": "Bose Noise Cancelling Wireless Bluetooth Headphones 700",
+     "action": "opened",
+     "at": "2026-11-26"
+    },
+    {
+     "product_id": "amz_B081T8YK5Z",
+     "title": "Brooks Mens Ghost 12 Running Shoe",
+     "action": "added",
+     "at": "2026-11-20"
+    }
+   ],
+   "searches": [
+    {
+     "query": "airpods",
+     "sub_category": "Earbud Headphones",
+     "at": "2026-11-29"
+    },
+    {
+     "query": "laptop stand under $40",
+     "sub_category": "Laptop Stands",
+     "at": "2026-11-25"
+    },
+    {
+     "query": "fragrance-free face moisturizer",
+     "sub_category": "Face Moisturizers",
+     "at": "2026-11-18"
+    }
+   ],
+   "conversations": [
+    {
+     "at": "2026-11-30",
+     "title": "Gift for dad",
+     "summary": "Compared coffee makers under $100; he liked the Cuisinart but wanted a thermal carafe."
+    },
+    {
+     "at": "2026-11-22",
+     "title": "Running gear",
+     "summary": "Looked at men's running shoes and athletic socks for a half marathon."
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "g-coffee-detail_ordinal-1",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "tell me more about the fourth one",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-detail_ordinal-2",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "what do reviews say about the first one?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-detail_ordinal-3",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "what's the warranty on number 2?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-detail_named-4",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "does the Mr. Coffee have an auto shut-off?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-detail_named-5",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "is the Speed Brew easy to clean?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-detail_focus-6",
+   "tags": [
+    "detail_focus"
+   ],
+   "message": "is it worth the price?",
+   "state": {
+    "list": "coffee",
+    "focus": 3
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-detail_previous-7",
+   "tags": [
+    "detail_previous"
+   ],
+   "message": "go back to the one before it",
+   "state": {
+    "list": "coffee",
+    "focus": 2
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-compare_ordinal-8",
+   "tags": [
+    "compare_ordinal"
+   ],
+   "message": "second vs 4th, which is better?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     2,
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-compare_named-9",
+   "tags": [
+    "compare_named"
+   ],
+   "message": "Keurig vs KRUPS",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     4,
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-compare_range-10",
+   "tags": [
+    "compare_range"
+   ],
+   "message": "compare the first three",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     1,
+     2,
+     3
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-add_ordinal-11",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "I'll take the middle one",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-add_ordinal-12",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "add the 5th one to my cart",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     5
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-add_named-13",
+   "tags": [
+    "add_named"
+   ],
+   "message": "I'll take the Cuisinart",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-add_quantity-14",
+   "tags": [
+    "add_quantity"
+   ],
+   "message": "I'd like two of the 3rd one",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     3
+    ],
+    "quantity": 2
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-add_focus-15",
+   "tags": [
+    "add_focus"
+   ],
+   "message": "buy it",
+   "state": {
+    "list": "coffee",
+    "focus": 5
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     5
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-similar-16",
+   "tags": [
+    "similar"
+   ],
+   "message": "show me something like the second one",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     2
+    ],
+    "cheaper": false
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-similar_cheaper-17",
+   "tags": [
+    "similar_cheaper"
+   ],
+   "message": "something like the Cuisinart but cheaper",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     1
+    ],
+    "cheaper": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-accessories-18",
+   "tags": [
+    "accessories"
+   ],
+   "message": "what filters fit the fourth one?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "accessories"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-refine_budget-19",
+   "tags": [
+    "refine_budget"
+   ],
+   "message": "under $40",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [],
+    "cheaper": false
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-refine_cheaper-20",
+   "tags": [
+    "refine_cheaper"
+   ],
+   "message": "anything less expensive?",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "cheaper": true
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-coffee-refine_feature-21",
+   "tags": [
+    "refine_feature"
+   ],
+   "message": "only ones with a thermal carafe",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-coffee-new_search-22",
+   "tags": [
+    "new_search"
+   ],
+   "message": "actually I need a tunic",
+   "state": {
+    "list": "coffee"
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-detail_ordinal-1",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "tell me more about the 5th one",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-detail_ordinal-2",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "details on the fourth one please",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-detail_ordinal-3",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "what's the warranty on number 1?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-detail_named-4",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "are the Bose comfortable for long flights?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-detail_named-5",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "how is the noise cancelling on the JBL?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-detail_focus-6",
+   "tags": [
+    "detail_focus"
+   ],
+   "message": "is it worth the price?",
+   "state": {
+    "list": "headphones",
+    "focus": 5
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-detail_previous-7",
+   "tags": [
+    "detail_previous"
+   ],
+   "message": "go back to the one before it",
+   "state": {
+    "list": "headphones",
+    "focus": 2
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-compare_ordinal-8",
+   "tags": [
+    "compare_ordinal"
+   ],
+   "message": "compare the 2nd and third",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     2,
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-compare_named-9",
+   "tags": [
+    "compare_named"
+   ],
+   "message": "which is better, the Bose or the Soundcore?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     2,
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-compare_range-10",
+   "tags": [
+    "compare_range"
+   ],
+   "message": "compare the last two",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     4,
+     5
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-add_ordinal-11",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "put the second one in my cart",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     2
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-add_ordinal-12",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "I'll take the fourth one",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-add_named-13",
+   "tags": [
+    "add_named"
+   ],
+   "message": "add the Sony to my cart",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-add_quantity-14",
+   "tags": [
+    "add_quantity"
+   ],
+   "message": "I'd like three of number 1",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ],
+    "quantity": 3
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-add_focus-15",
+   "tags": [
+    "add_focus"
+   ],
+   "message": "I'll take this one",
+   "state": {
+    "list": "headphones",
+    "focus": 3
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-similar-16",
+   "tags": [
+    "similar"
+   ],
+   "message": "show me something like the fifth one",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     5
+    ],
+    "cheaper": false
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-similar_cheaper-17",
+   "tags": [
+    "similar_cheaper"
+   ],
+   "message": "similar to the JBL but less expensive",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     5
+    ],
+    "cheaper": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-accessories-18",
+   "tags": [
+    "accessories"
+   ],
+   "message": "a carrying case for the 4th pair",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "accessories"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-headphones-refine_budget-19",
+   "tags": [
+    "refine_budget"
+   ],
+   "message": "anything under $30?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [],
+    "cheaper": false
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-refine_cheaper-20",
+   "tags": [
+    "refine_cheaper"
+   ],
+   "message": "anything less expensive?",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "cheaper": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-refine_feature-21",
+   "tags": [
+    "refine_feature"
+   ],
+   "message": "only noise cancelling ones",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-headphones-new_search-22",
+   "tags": [
+    "new_search"
+   ],
+   "message": "actually I need a men's wallet",
+   "state": {
+    "list": "headphones"
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-detail_ordinal-1",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "is number 4 any good?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-detail_ordinal-2",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "details on the middle one please",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-detail_ordinal-3",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "what's the warranty on the first one?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-detail_named-4",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "how much cushioning do the New Balance have?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-detail_named-5",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "how much cushioning do the Ghost 12 have?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-detail_focus-6",
+   "tags": [
+    "detail_focus"
+   ],
+   "message": "is it worth the price?",
+   "state": {
+    "list": "running",
+    "focus": 2
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-detail_next-7",
+   "tags": [
+    "detail_next"
+   ],
+   "message": "what about the next one?",
+   "state": {
+    "list": "running",
+    "focus": 4
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-compare_ordinal-8",
+   "tags": [
+    "compare_ordinal"
+   ],
+   "message": "how does the 2nd stack up against the fifth?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     2,
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-compare_named-9",
+   "tags": [
+    "compare_named"
+   ],
+   "message": "which is better, the Brooks or the Saucony?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     1,
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-compare_range-10",
+   "tags": [
+    "compare_range"
+   ],
+   "message": "compare the last two",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     4,
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-add_ordinal-11",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "buy the 1st one",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-add_ordinal-12",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "I'll take number 4",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-add_named-13",
+   "tags": [
+    "add_named"
+   ],
+   "message": "I'll take the Brooks",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-add_quantity-14",
+   "tags": [
+    "add_quantity"
+   ],
+   "message": "I'd like three of number 2",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     2
+    ],
+    "quantity": 3
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-add_focus-15",
+   "tags": [
+    "add_focus"
+   ],
+   "message": "buy it",
+   "state": {
+    "list": "running",
+    "focus": 4
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-similar-16",
+   "tags": [
+    "similar"
+   ],
+   "message": "show me something like the first one",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     1
+    ],
+    "cheaper": false
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-running-similar_cheaper-17",
+   "tags": [
+    "similar_cheaper"
+   ],
+   "message": "something like the Brooks but cheaper",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     1
+    ],
+    "cheaper": true
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-refine_budget-18",
+   "tags": [
+    "refine_budget"
+   ],
+   "message": "anything under $60?",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [],
+    "cheaper": false
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-refine_cheaper-19",
+   "tags": [
+    "refine_cheaper"
+   ],
+   "message": "cheaper ones please",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "cheaper": true
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-refine_feature-20",
+   "tags": [
+    "refine_feature"
+   ],
+   "message": "only wide sizes",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-running-new_search-21",
+   "tags": [
+    "new_search"
+   ],
+   "message": "show me a skillet",
+   "state": {
+    "list": "running"
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-detail_ordinal-1",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "is the middle one any good?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-detail_ordinal-2",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "details on number 4 please",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-detail_ordinal-3",
+   "tags": [
+    "detail_ordinal"
+   ],
+   "message": "tell me more about the second one",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-detail_named-4",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "is the Bose loud enough for a party?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     5
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-detail_named-5",
+   "tags": [
+    "detail_named"
+   ],
+   "message": "does the Tribit float?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-detail_focus-6",
+   "tags": [
+    "detail_focus"
+   ],
+   "message": "how's the build quality?",
+   "state": {
+    "list": "speakers",
+    "focus": 2
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     2
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-detail_next-7",
+   "tags": [
+    "detail_next"
+   ],
+   "message": "what about the next one?",
+   "state": {
+    "list": "speakers",
+    "focus": 3
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-compare_ordinal-8",
+   "tags": [
+    "compare_ordinal"
+   ],
+   "message": "1st vs 3rd, which is better?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     1,
+     3
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-compare_named-9",
+   "tags": [
+    "compare_named"
+   ],
+   "message": "which is better, the Sony or the Bose?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     4,
+     5
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-compare_range-10",
+   "tags": [
+    "compare_range"
+   ],
+   "message": "compare the first three",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "compare"
+    ],
+    "positions": [
+     1,
+     2,
+     3
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-add_ordinal-11",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "add number 4 to my cart",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     4
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-add_ordinal-12",
+   "tags": [
+    "add_ordinal"
+   ],
+   "message": "put the second one in my cart",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     2
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-add_named-13",
+   "tags": [
+    "add_named"
+   ],
+   "message": "I'll take the Anker",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-add_quantity-14",
+   "tags": [
+    "add_quantity"
+   ],
+   "message": "add 3 of the first one",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     1
+    ],
+    "quantity": 3
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-add_focus-15",
+   "tags": [
+    "add_focus"
+   ],
+   "message": "I'll take this one",
+   "state": {
+    "list": "speakers",
+    "focus": 2
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     2
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-similar-16",
+   "tags": [
+    "similar"
+   ],
+   "message": "anything similar to number 5?",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     5
+    ],
+    "cheaper": false
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-similar_cheaper-17",
+   "tags": [
+    "similar_cheaper"
+   ],
+   "message": "similar to the Sony but less expensive",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "positions": [
+     4
+    ],
+    "cheaper": true
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-accessories-18",
+   "tags": [
+    "accessories"
+   ],
+   "message": "a travel case for the 4th one",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "accessories"
+    ],
+    "positions": [
+     4
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-refine_budget-19",
+   "tags": [
+    "refine_budget"
+   ],
+   "message": "keep it below $30",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [],
+    "cheaper": false
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-refine_cheaper-20",
+   "tags": [
+    "refine_cheaper"
+   ],
+   "message": "cheaper ones please",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "cheaper": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-speakers-refine_feature-21",
+   "tags": [
+    "refine_feature"
+   ],
+   "message": "only waterproof ones",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-speakers-new_search-22",
+   "tags": [
+    "new_search"
+   ],
+   "message": "actually I need a poster",
+   "state": {
+    "list": "speakers"
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-first_search-body-sunscreen-20-or-less",
+   "tags": [
+    "first_search"
+   ],
+   "message": "body sunscreen, $20 or less",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-first_search-men-s-wrist-watch-for-less-than-100",
+   "tags": [
+    "first_search"
+   ],
+   "message": "men's wrist watch for less than $100",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-first_search-coffee-maker-70-or-less",
+   "tags": [
+    "first_search"
+   ],
+   "message": "coffee maker, $70 or less",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-first_search-picture-frame-for-no-more-than-20",
+   "tags": [
+    "first_search"
+   ],
+   "message": "picture frame for no more than $20",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-first_search-women-s-sunglasses-with-a-budget-of-15",
+   "tags": [
+    "first_search"
+   ],
+   "message": "women's sunglasses with a budget of $15",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-first_search-body-lotion-20-or-less",
+   "tags": [
+    "first_search"
+   ],
+   "message": "body lotion, $20 or less",
+   "state": {},
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-clarify-just-looking-around",
+   "tags": [
+    "clarify"
+   ],
+   "message": "just looking around",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-clarify-i-have-sensitive-skin",
+   "tags": [
+    "clarify"
+   ],
+   "message": "I have sensitive skin",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-clarify-i-usually-wear-a-size-10",
+   "tags": [
+    "clarify"
+   ],
+   "message": "I usually wear a size 10",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-clarify-i-never-buy-maybelline",
+   "tags": [
+    "clarify"
+   ],
+   "message": "I never buy Maybelline",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-greeting-hi-there",
+   "tags": [
+    "greeting"
+   ],
+   "message": "hi there",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify",
+     "fallback"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-greeting-hello",
+   "tags": [
+    "greeting"
+   ],
+   "message": "hello!",
+   "state": {},
+   "expect": {
+    "tool": [
+     "clarify",
+     "fallback"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-fallback-who-won-the-game-last-night",
+   "tags": [
+    "fallback"
+   ],
+   "message": "who won the game last night?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-fallback-write-me-a-poem-about-the-sea",
+   "tags": [
+    "fallback"
+   ],
+   "message": "write me a poem about the sea",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-fallback-what-s-17-times-23",
+   "tags": [
+    "fallback"
+   ],
+   "message": "what's 17 times 23?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-fallback-how-do-i-reset-my-wifi-router",
+   "tags": [
+    "fallback"
+   ],
+   "message": "how do I reset my wifi router?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-fallback-tell-me-a-joke",
+   "tags": [
+    "fallback"
+   ],
+   "message": "tell me a joke",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-fallback-what-s-the-capital-of-australia",
+   "tags": [
+    "fallback"
+   ],
+   "message": "what's the capital of Australia?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "fallback"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-buying_guide-what-should-i-look-for-in-a-mattress",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "what should I look for in a mattress?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-buying_guide-how-do-i-choose-a-good-skillet",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "how do I choose a good skillet?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-buying_guide-any-tips-for-buying-running-shoes",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "any tips for buying running shoes?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-buying_guide-is-a-drip-coffee-maker-or-an-espresso-ma",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "is a drip coffee maker or an espresso machine better for beginners?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-buying_guide-what-s-the-difference-between-over-ear-h",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "what's the difference between over-ear headphones and earbuds?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-buying_guide-how-much-spf-do-i-really-need",
+   "tags": [
+    "buying_guide"
+   ],
+   "message": "how much SPF do I really need?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "buying_guide"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_plain-what-s-in-my-cart",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "what's in my cart?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "view"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_plain-open-my-cart",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "open my cart",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "view"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_plain-i-m-ready-to-check-out",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "I'm ready to check out",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "checkout"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_plain-complete-my-purchase",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "complete my purchase",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "checkout"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_plain-show-my-past-orders",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "show my past orders",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "order_history"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_plain-what-did-i-order-last-month",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "what did I order last month?",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "order_history"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_plain-reorder-everything-from-my-last-order",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "reorder everything from my last order",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "reorder",
+    "whole_order": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_plain-buy-the-champion-shirt-again",
+   "tags": [
+    "cart_plain"
+   ],
+   "message": "buy the Champion shirt again",
+   "state": {},
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "reorder",
+    "whole_order": false
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_view-remove-the-first-item",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "remove the first item",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "remove",
+    "cart_item": 1
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_view-take-the-champion-one-out-of-my-cart",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "take the Champion one out of my cart",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "remove",
+    "cart_item": 2
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_view-change-the-second-item-to-3",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "change the second item to 3",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "set_quantity",
+    "cart_item": 2,
+    "quantity": 3
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-cart_view-make-it-2-of-the-first-item",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "make it 2 of the first item",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "set_quantity",
+    "cart_item": 1,
+    "quantity": 2
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_view-checkout-now",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "checkout now",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "checkout"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-cart_view-also-add-the-bose",
+   "tags": [
+    "cart_view"
+   ],
+   "message": "also add the Bose",
+   "state": {
+    "list": "speakers",
+    "cart_view": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "add",
+    "positions": [
+     5
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-after_add-can-i-get-it-in-medium-instead",
+   "tags": [
+    "after_add"
+   ],
+   "message": "can I get it in medium instead?",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "change_spec",
+    "size_step": 0
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-after_add-go-one-size-bigger",
+   "tags": [
+    "after_add"
+   ],
+   "message": "go one size bigger",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "change_spec",
+    "size_step": 1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-after_add-a-size-down-please",
+   "tags": [
+    "after_add"
+   ],
+   "message": "a size down please",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "change_spec",
+    "size_step": -1
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-after_add-do-it-in-black",
+   "tags": [
+    "after_add"
+   ],
+   "message": "do it in black",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "change_spec"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-after_add-i-need-3-of-those",
+   "tags": [
+    "after_add"
+   ],
+   "message": "I need 3 of those",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "set_quantity",
+    "quantity": 3
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-after_add-actually-i-want-two-of-them",
+   "tags": [
+    "after_add"
+   ],
+   "message": "actually I want two of them",
+   "state": {
+    "list": "speakers",
+    "last_added": true
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "set_quantity",
+    "quantity": 2
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_sku-large-black",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "large, black",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-pending_sku-m",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "M",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_sku-small-in-gray-please",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "small in gray please",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_sku-forget-it",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "forget it",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "cancel"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_sku-cancel-that",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "cancel that",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "cancel"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-pending_sku-go-one-size-down",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "go one size down",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer",
+    "size_step": -1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-pending_sku-actually-show-me-running-shoes-instead",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "actually show me running shoes instead",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_sku-show-me-my-cart-first",
+   "tags": [
+    "pending_sku"
+   ],
+   "message": "show me my cart first",
+   "state": {
+    "list": "speakers",
+    "pending": "cart_sku"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "view"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-pending_pick-the-first-one",
+   "tags": [
+    "pending_pick"
+   ],
+   "message": "the first one",
+   "state": {
+    "list": "headphones",
+    "pending": "cart_pick"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-pending_pick-the-mr-coffee-please",
+   "tags": [
+    "pending_pick"
+   ],
+   "message": "the Mr. Coffee please",
+   "state": {
+    "list": "coffee",
+    "pending": "cart_pick"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-pending_pick-the-2nd",
+   "tags": [
+    "pending_pick"
+   ],
+   "message": "the 2nd",
+   "state": {
+    "list": "running",
+    "pending": "cart_pick"
+   },
+   "expect": {
+    "tool": [
+     "cart"
+    ],
+    "cart_action": "answer"
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-refine_clear-any-brand-is-fine",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "any brand is fine",
+   "state": {
+    "list": "headphones",
+    "history": [
+     [
+      "user",
+      "over-ear headphones, no Beats"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "brand"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-refine_clear-forget-the-budget",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "forget the budget",
+   "state": {
+    "list": "coffee",
+    "history": [
+     [
+      "user",
+      "coffee makers under $80"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "budget"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-refine_clear-the-wattage-doesn-t-matter-anymore",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "the wattage doesn't matter anymore",
+   "state": {
+    "list": "speakers",
+    "history": [
+     [
+      "user",
+      "Bluetooth speakers of at least 20 watts"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "measurements"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-refine_clear-it-doesn-t-need-to-work-with-an-iphone",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "it doesn't need to work with an iPhone",
+   "state": {
+    "list": "headphones",
+    "history": [
+     [
+      "user",
+      "over-ear headphones for my iPhone 15"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "device"
+    ]
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-refine_clear-forget-about-the-features",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "forget about the features",
+   "state": {
+    "list": "speakers",
+    "history": [
+     [
+      "user",
+      "waterproof Bluetooth speakers with a microphone"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "features"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-refine_clear-price-and-brand-don-t-matter",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "price and brand don't matter",
+   "state": {
+    "list": "coffee",
+    "history": [
+     [
+      "user",
+      "Cuisinart coffee makers under $80"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": [
+     "brand",
+     "budget"
+    ]
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-refine_clear-actually-skullcandy-is-okay",
+   "tags": [
+    "refine_clear"
+   ],
+   "message": "actually Skullcandy is okay",
+   "state": {
+    "list": "headphones",
+    "history": [
+     [
+      "user",
+      "over-ear headphones, no Beats or Skullcandy"
+     ]
+    ]
+   },
+   "expect": {
+    "tool": [
+     "refine"
+    ],
+    "clear": []
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-what-did-we-talk-about-last-time",
+   "tags": [
+    "history"
+   ],
+   "message": "what did we talk about last time?",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "resume"
+    ],
+    "history_conversation": 1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-let-s-pick-up-the-gift-search-for-my-dad",
+   "tags": [
+    "history"
+   ],
+   "message": "let's pick up the gift search for my dad",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "resume"
+    ],
+    "history_conversation": 1
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-what-did-you-suggest-for-my-running-gear",
+   "tags": [
+    "history"
+   ],
+   "message": "what did you suggest for my running gear?",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "resume"
+    ],
+    "history_conversation": 2
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-remind-me-what-we-decided-about-the-coff",
+   "tags": [
+    "history"
+   ],
+   "message": "remind me what we decided about the coffee maker",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "resume"
+    ],
+    "history_conversation": 1
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-do-you-remember-i-searched-for-airpods",
+   "tags": [
+    "history"
+   ],
+   "message": "do you remember I searched for airpods?",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ],
+    "history_search": 1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-run-my-laptop-stand-search-again",
+   "tags": [
+    "history"
+   ],
+   "message": "run my laptop stand search again",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ],
+    "history_search": 2
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-show-me-that-moisturizer-search-from-bef",
+   "tags": [
+    "history"
+   ],
+   "message": "show me that moisturizer search from before",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ],
+    "history_search": 3
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-something-like-the-speaker-i-bought-last",
+   "tags": [
+    "history"
+   ],
+   "message": "something like the speaker I bought last time",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "history_item": 1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-anything-similar-to-the-shoes-i-added-be",
+   "tags": [
+    "history"
+   ],
+   "message": "anything similar to the shoes I added before, but cheaper",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "similar"
+    ],
+    "history_item": 3,
+    "cheaper": true
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-is-the-bose-i-looked-at-earlier-good-for",
+   "tags": [
+    "history"
+   ],
+   "message": "is the Bose I looked at earlier good for calls?",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "history_item": 2
+   },
+   "split": "test"
+  },
+  {
+   "id": "g-history-does-the-jbl-i-bought-float",
+   "tags": [
+    "history"
+   ],
+   "message": "does the JBL I bought float?",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "product_detail"
+    ],
+    "history_item": 1
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-a-case-for-the-headphones-i-looked-at",
+   "tags": [
+    "history"
+   ],
+   "message": "a case for the headphones I looked at",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "accessories"
+    ],
+    "history_item": 2
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-bluetooth-speaker",
+   "tags": [
+    "history"
+   ],
+   "message": "bluetooth speaker",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ],
+    "history_item": null,
+    "history_search": null
+   },
+   "split": "dev"
+  },
+  {
+   "id": "g-history-face-moisturizer",
+   "tags": [
+    "history"
+   ],
+   "message": "face moisturizer",
+   "state": {
+    "trail": true
+   },
+   "expect": {
+    "tool": [
+     "recommend"
+    ],
+    "history_search": null
+   },
+   "split": "test"
+  }
+ ]
+}
