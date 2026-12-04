@@ -10,13 +10,30 @@ The English path includes keyword search and category filters, explicit USD budg
 
 The chat model reads each English turn: which tool to run and what it acts on (positions, cart action, quantity, size change, withdrawn conditions), plus the search text and filters. Without a model key, or with `CARTPILOT_AMAZON_LLM=0`, a first message runs a keyword search with rule-parsed filters and deterministic copy; follow-ups such as details, comparisons and cart actions ask the shopper to try again.
 
-Two offline evaluations score this reading without running tools: `python -m eval.query_understanding_eval` (search intent, add `--rules` for the fallback) and `python -m eval.routing_eval_en` (tool and arguments). Run them from `backend` with `CARTPILOT_CATALOG=amazon`; each costs one fast-model call per turn. To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Neither option changes the English lexical ranking baseline.
+Offline evaluations score this reading without running tools; see [Evaluations](#evaluations). To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Neither option changes the English lexical ranking baseline.
 
 The importer and `graph.build_graph` check every extracted attribute against its source text with the configured chat model, so building the catalog needs a model key. Rows that fail are kept in `attribute_rejections`, and results are cached in `attribute_verdicts.jsonl`. Pass `--off-peak` to wait for cheaper hours, or `--skip-verification` to the importer to publish rule-extracted attributes unchecked without a key.
 
 Use a different `CARTPILOT_AMAZON_DB` path when rebuilding a catalog. The importer refuses to overwrite an existing file. Rebuild Amazon-specific relevance labels before reporting retrieval improvements; the legacy demo labels refer to different product IDs.
 
 The [Amazon labeling pilot](../docs/amazon-labels.md) builds evidence-backed catalog attributes, English evaluation cases and separate demo SKU fixtures.
+
+### Evaluations
+
+Run from `backend` with `CARTPILOT_CATALOG=amazon`. Each writes a JSON report with `--out`.
+
+| Command | Scores | Paid calls |
+| --- | --- | --- |
+| `python -m eval.query_understanding_eval [--rules]` | Search intent of each turn: type, budget, brands, ingredients, measurements, devices, out-of-catalog | One fast-model call per turn (619 turns); none with `--rules` |
+| `python -m eval.routing_eval_en` | Tool and arguments for a message in a given state | One router call per case (228) |
+| `python -m eval.retrieval_ablation_en [--stages ...]` | Ranking, adding BM25, product vectors, review vectors, graph, rerank and confirmed attributes in turn | Embedding and rerank per query; `--stages bm25` is free |
+| `python -m eval.latency_en [--queries 30]` | Router, tool and composer time, and time to product cards and to first words, for first turns asked cold and again warm | A full streamed turn per cold query; warm turns mostly hit caches |
+
+`--set original` scores only the first 67 query and 59 routing cases (`amazon_original_ids.json`), whose labels have not changed, to compare with runs from that time.
+
+The hand-written sets (`amazon_query_cases.json`, `amazon_routing_cases.json`) are joined by generated ones from `python -m eval.build_amazon_cases`, which combines hand-written wording (`eval/amazon_case_phrases.py`) with catalog prices, brands and verified attributes. Rerun it after changing either; `--check` and a test fail on stale files. Every generated case has a `split`: inspect `dev` while tuning, and report `test`. Hand-written cases count as `dev`. Select with `--set legacy|generated|all`, `--split` and `--tag`.
+
+Model runs use only the primary provider (`LLM_FALLBACK_PROVIDERS` is cleared). A turn the model did not answer (timeout, error, a fallback to rules or to another provider) is counted in the report, and the command exits non-zero, because that turn was scored on something else. `--repeat N` asks the model again N times and reports the spread and the cases that changed. Set `MODEL_HTTP_TRANSPORT=curl` when Python cannot reach the provider but `curl` can.
 
 ## Setup
 
@@ -30,6 +47,8 @@ pip install -r backend/requirements.txt
 ```
 
 ## SQLite Product Store
+
+The demo database (`backend/storage/ecommerce_agent.sqlite3`, or `CARTPILOT_DEMO_DB`) also keeps sessions, carts and memory. The test suite copies it to a temporary directory and points `CARTPILOT_DEMO_DB` at the copy, so running tests never writes to it.
 
 Build or rebuild the local SQLite product store after product data changes:
 
@@ -122,3 +141,11 @@ warm query in same process: ~0.01s
 ```
 
 User-facing APIs should therefore reuse a long-running `ChromaRetriever` instead of spawning `python -m rag.query_chroma` per request.
+
+### English turn latency
+
+`python -m eval.latency_en` times first turns through the streamed path. A cold first search makes four remote calls in a row: router, catalog parse, query embedding and rerank, then the composer streams. Three settings shape it:
+
+- A conversation's first catalog search parses the shopper's own words. That parse starts as soon as the turn does, in parallel with the router (`query_prefetch`), so the search finds it ready instead of waiting for a second call.
+- `RERANK_BUDGET_MS` (default 2500, 0 to disable) caps how long a search waits for rerank scores. Past it the fused order stands, and a late answer still fills the rerank cache. The retrieval eval disables the cap.
+- With `BACKEND_WARMUP=1`, startup also warms the day's popular-search pool (`api/hot_queries.py`): `HOT_QUERY_POOL` terms (default 20) chosen by the date from the same brand/type candidates as before, run as first turns. Their cached answers live `HOT_QUERY_TTL_S` (default 25 h) instead of `LLM_CACHE_TTL`, and `/suggestions` samples only from that pool. A new day's pool is warmed when the date changes. `HOT_QUERY_WARMUP=0` turns this off; `/warmup` reports the last warm.

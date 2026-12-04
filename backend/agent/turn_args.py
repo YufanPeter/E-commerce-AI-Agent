@@ -12,6 +12,8 @@ from typing import Any
 from agent.intent_router import IntentDecision
 from agent.session import AgentSession
 from agent.tools.reference import resolve_indices
+from search.catalog_understanding import names_carried_condition, narrow_clears
+from search.query_understanding import ParsedQuery
 
 
 # 「第二个」是序号不是数量；「第」后面的数字不算。
@@ -76,13 +78,32 @@ def tool_slots(tool: str, raw_query: str, session: AgentSession) -> dict[str, An
     return slots
 
 
-def routed_slots(decision: IntentDecision, session: AgentSession) -> dict[str, Any]:
-    """Slots from the router's arguments, with positions checked against what is on screen."""
+def _carried_search(session: AgentSession) -> ParsedQuery | None:
+    last = session.recall_parsed()
+    try:
+        return ParsedQuery.from_dict(last) if isinstance(last, dict) else None
+    except TypeError:
+        return None
+
+
+def routed_slots(decision: IntentDecision, session: AgentSession, raw_query: str = "") -> dict[str, Any]:
+    """Slots from the router's arguments, checked against what is on screen and what was said."""
     args = decision.args or {}
     tool = decision.tool
     task = session.task
     items = task.add_targets() if tool == "cart" else task.active_view.items
     indices = [p - 1 for p in args.get("positions") or [] if 0 < p <= len(items)]
+    trail = session.product_trail
+    picked = args.get("history_item")
+    remembered = trail[picked - 1] if picked and picked <= len(trail) and not indices else None
+    if remembered is not None and tool in {"product_detail", "similar", "accessories"}:
+        # A product from an earlier visit is not on screen, so it travels as itself.
+        trail_slots: dict[str, Any] = {"history_product": remembered}
+        if tool == "product_detail":
+            trail_slots["product_id"] = remembered["product_id"]
+        if args.get("cheaper"):
+            trail_slots["cheaper"] = True
+        return trail_slots
     if tool in {"cart", "product_detail", "similar", "accessories"} and not indices:
         # A reference the router could not place falls back to the focused product.
         focus = _focus_index(items, session)
@@ -101,8 +122,19 @@ def routed_slots(decision: IntentDecision, session: AgentSession) -> dict[str, A
             whole_order=bool(args.get("whole_order")),
             reorder_item=args.get("reorder_item") or "",
         )
-    if tool in {"recommend", "refine"} and args.get("clear"):
-        slots["constraint_ops"] = {"clear": list(args["clear"])}
+    if tool in {"recommend", "refine"}:
+        base = _carried_search(session)
+        # The router's clear list is a reading, checked against the shopper's own words.
+        clear = narrow_clears(raw_query, base, args.get("clear") or []) if raw_query else list(args.get("clear") or [])
+        # A message about a carried condition needs the tool to read the raw words, not a rewrite.
+        if clear or (tool == "refine" and names_carried_condition(raw_query, base)):
+            slots["constraint_ops"] = {"clear": clear}
     if args.get("cheaper"):
         slots["cheaper"] = True
+    talked = args.get("history_conversation")
+    if tool == "resume" and talked and talked <= len(session.conversation_trail):
+        slots["history_conversation"] = session.conversation_trail[talked - 1]
+    searched = args.get("history_search")
+    if tool == "recommend" and searched and searched <= len(session.search_trail):
+        slots["history_search"] = session.search_trail[searched - 1]
     return slots

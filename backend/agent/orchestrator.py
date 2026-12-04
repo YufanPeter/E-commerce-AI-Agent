@@ -40,7 +40,7 @@ import os
 import re
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent.composer import AnswerComposer
@@ -202,9 +202,9 @@ class Agent:
         session.add_user(query)
 
         if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query)
+            self._prefetch_search_understanding(query, session)
         decision = self._safe_route(query, session, trace)
-        tool_result = self._safe_run_tool(decision, session, trace, raw_query=query)
+        tool_result = _acknowledge_memory(self._safe_run_tool(decision, session, trace, raw_query=query), decision, session)
 
         t2 = time.perf_counter()
         try:
@@ -217,6 +217,7 @@ class Agent:
         logger.info("composer done in %dms", trace["timings"]["composer_ms"])
 
         session.add_assistant(narrative)
+        _align_view_with_narrative(session, narrative)
 
         return AgentResponse(
             decision=decision,
@@ -275,7 +276,7 @@ class Agent:
         # ① 路由（同时后台预取 query 解析 / 多需求拆解，和 router 并行）
         yield {"type": "status", "data": {"phase": "routing", "message": t("status.thinking")}}
         if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query)
+            self._prefetch_search_understanding(query, session)
         decision = self._safe_route(query, session, trace)
         yield {"type": "meta", "data": {
             "decision": decision.to_dict(),
@@ -288,7 +289,7 @@ class Agent:
             "tool": decision.tool,
             "message": _tool_step_text(decision, query),
         }}
-        tool_result = self._safe_run_tool(decision, session, trace, raw_query=query)
+        tool_result = _acknowledge_memory(self._safe_run_tool(decision, session, trace, raw_query=query), decision, session)
         yield {"type": "tool_result", "data": tool_result.to_dict()}
 
         # ③ Composer：流式（结构化事件）
@@ -479,12 +480,22 @@ class Agent:
         return narrative
 
     @staticmethod
-    def _prefetch_search_understanding(query: str) -> None:
+    def _prefetch_search_understanding(query: str, session: AgentSession | None = None) -> None:
         """在 router LLM 还在跑时，并行预取检索链路里的两次 LLM 调用。
 
         首轮 / refine 的 rewritten_query 大多等于原句，预取结果直接命中缓存，
         把"router → 解析 → 拆解"三段串行压成一段。猜错时只多花一次调用，不加延迟。"""
         try:
+            if PROFILE.search_backend == "catalog":
+                # Only a conversation's first search parses the message with no carried search,
+                # which is the request the search tool will make; later turns would miss.
+                if session is not None and session.recall_parsed():
+                    return
+                from search import catalog_understanding
+                from search.search_service import get_search_service
+
+                catalog_understanding.prefetch(query, get_search_service().vocabulary)
+                return
             from search.query_decomposer import prefetch_decompose
             from search.query_understanding import prefetch_understand
 
@@ -620,7 +631,7 @@ class Agent:
     @staticmethod
     def _slots_for(decision: IntentDecision, raw_query: str, session: AgentSession) -> dict[str, Any]:
         if decision.args is not None:
-            return routed_slots(decision, session)
+            return routed_slots(decision, session, raw_query)
         return tool_slots(decision.tool, raw_query, session)
 
     def _with_spec_change_route(self, query: str, session: AgentSession, decision: IntentDecision) -> IntentDecision:
@@ -732,7 +743,8 @@ class Agent:
             # a rewritten product name could otherwise change the referenced item.
             slots = self._slots_for(decision, raw_query, session)
             # A rewrite can restore the very condition the shopper just withdrew.
-            uses_raw = decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
+            uses_raw = (decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
+                        or _first_catalog_search(decision, session, slots))
             tool_query = raw_query if uses_raw else decision.rewritten_query
             more_label = parse_more_request(raw_query)
             if decision.tool == "refine" and more_label is not None and session.recall_parsed():
@@ -854,6 +866,23 @@ _CANCEL_ONLY_RE = re.compile(
 _CANCEL_ACK = "好的，先不看了。想找别的随时告诉我。"
 
 
+def _acknowledge_memory(result: ToolResult, decision: IntentDecision, session: AgentSession) -> ToolResult:
+    """Say what this message taught the memory, so "I never buy Maybelline" is not met with silence.
+
+    A message that only tells about the shopper (routed to clarify) is answered with the
+    acknowledgement; a search that also carried such a fact mentions it in passing.
+    """
+    notes = getattr(session, "turn_memory", None) or []
+    if not notes:
+        return result
+    said = t("memory.join").join(notes)
+    if decision.tool in {"clarify", "fallback"}:
+        return replace(result, narrative_override=t("memory.ack_only", notes=said), needs_composer=False)
+    if result.needs_composer and result.narrative_override is None:
+        return replace(result, composer_hint=f"{result.composer_hint or ''} {t('memory.ack_hint', notes=said)}".strip())
+    return result
+
+
 def record_abandoned_turn(session: AgentSession, query: str) -> None:
     """旧回合卡住被放弃时没有保存，把它的问题补进历史，下一句"只要便宜的"才接得上。"""
     session.add_user(query)
@@ -916,17 +945,7 @@ class _TurnProgress:
         self._align_last_hits(session)
 
     def align_order_with_display(self, session: AgentSession) -> None:
-        """模型分组时会调整商品顺序，"第一个"要按屏幕上的顺序算。
-
-        没有解说的商品客户端会排在最后，这里保持一致。"""
-        hits = session.recall_hits()
-        by_id = {hit.get("product_id"): hit for hit in hits}
-        shown = [by_id[item["productId"]] for item in self._items if item["productId"] in by_id]
-        if not shown:
-            return
-        shown_ids = {hit.get("product_id") for hit in shown}
-        rest = [hit for hit in hits if hit.get("product_id") not in shown_ids]
-        session.task.active_view.items = shown + rest
+        _align_view_with_items(session, self._items)
 
     def _narrative(self) -> str:
         if self._structured:
@@ -950,6 +969,31 @@ class _TurnProgress:
             session.task.active_view.items = self._prior_hits
         elif shown:
             session.task.active_view.items = shown
+
+
+def _align_view_with_items(session: AgentSession, items: list[dict[str, Any]]) -> None:
+    """模型分组时会调整商品顺序，"第一个"要按屏幕上的顺序算。
+
+    没有解说的商品客户端会排在最后，这里保持一致。"""
+    hits = session.recall_hits()
+    by_id = {hit.get("product_id"): hit for hit in hits}
+    shown = [by_id[item["productId"]] for item in items if item.get("productId") in by_id]
+    if not shown:
+        return
+    shown_ids = {hit.get("product_id") for hit in shown}
+    rest = [hit for hit in hits if hit.get("product_id") not in shown_ids]
+    session.task.active_view.items = shown + rest
+
+
+def _align_view_with_narrative(session: AgentSession, narrative: str) -> None:
+    """The non-streaming reply is the same structured JSON; align by its items too."""
+    try:
+        data = json.loads(narrative)
+    except (TypeError, ValueError):
+        return
+    items = data.get("items") if isinstance(data, dict) else None
+    if isinstance(items, list):
+        _align_view_with_items(session, [item for item in items if isinstance(item, dict)])
 
 
 def _capture_interrupt(
@@ -986,6 +1030,17 @@ def _prefetch_image_embedding(image: str) -> Any | None:
     except Exception as exc:  # noqa: BLE001
         logger.debug("image embedding prefetch skipped: %r", exc)
         return None
+
+
+def _first_catalog_search(decision: IntentDecision, session: AgentSession, slots: dict[str, Any]) -> bool:
+    """A conversation's first catalog search reads the shopper's own words.
+
+    There is no earlier search for the router's rewrite to add, and the parse started while
+    the router ran was of those words; a rewrite that only drops "help me pick" would make
+    the search parse again.
+    """
+    return (PROFILE.search_backend == "catalog" and decision.tool == "recommend"
+            and not slots.get("history_search") and not session.recall_parsed())
 
 
 def _should_prefetch(query: str, session: AgentSession) -> bool:

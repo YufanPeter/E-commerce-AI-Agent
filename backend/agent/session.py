@@ -148,6 +148,16 @@ class AgentSession:
     # Session summary and other plain values; the shopping state lives in ``task``.
     working_memory: dict[str, Any] = field(default_factory=dict)
     history_window: int = DEFAULT_HISTORY_WINDOW
+    # Products the shopper bought, added or opened lately, across conversations. Loaded per
+    # request from the event log like ``user_profile`` and never saved with the session.
+    product_trail: list[dict[str, Any]] = field(default_factory=list)
+    # Searches the shopper made lately, loaded and dropped the same way.
+    search_trail: list[dict[str, Any]] = field(default_factory=list)
+    # Earlier conversations (title, summary, facts), loaded and dropped the same way.
+    conversation_trail: list[dict[str, Any]] = field(default_factory=list)
+    # What this message just taught the long-term memory, in words the reply can repeat
+    # ("you don't buy MAYBELLINE"). Set per request, never saved.
+    turn_memory: list[str] = field(default_factory=list)
     task: ShoppingTask = field(init=False)
 
     def __post_init__(self) -> None:

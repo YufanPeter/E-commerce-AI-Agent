@@ -47,11 +47,11 @@ KNOWN_TOOLS: tuple[str, ...] = (
 
 # The English catalog routes graph questions directly and reads tool arguments from the
 # same call, so no rule has to re-read the message afterwards.
-ENGLISH_TOOLS: tuple[str, ...] = (*KNOWN_TOOLS, "similar", "accessories", "buying_guide")
+ENGLISH_TOOLS: tuple[str, ...] = (*KNOWN_TOOLS, "similar", "accessories", "buying_guide", "resume")
 CART_ACTIONS: tuple[str, ...] = (
     "add", "remove", "set_quantity", "change_spec", "view", "checkout", "reorder", "order_history", "answer", "cancel",
 )
-CLEARABLE: tuple[str, ...] = ("budget", "brand")
+CLEARABLE: tuple[str, ...] = ("budget", "brand", "measurements", "exclusions", "device", "features")
 
 
 @dataclass(frozen=True)
@@ -143,7 +143,8 @@ SYSTEM_PROMPT = """你是电商导购 Agent 的路由器，唯一职责是把用
     不要因为包含商品名而改判 recommend。 “第 X 个详细说说”/“这款能…吗” → product_detail。
    “加入购物车/加进来/删掉/改数量/看看购物车/下单/结算” → cart（工具内部再细分动作）。
    “再买一次/上次买的再来两瓶/我买过什么/历史订单” 也是 cart。
-5. 真正模糊到无法检索的（"随便看看"、"有啥好东西"、"今天买点啥"）才走 clarify。
+5. 真正模糊到无法检索的（"随便看看"、"有啥好东西"、"今天买点啥"）才走 clarify；
+   只是在说自己的情况、没有提需求的（"我是敏感肌，从不买某品牌"、"我平时穿42码"）也走 clarify。
 6. 与购物完全无关的（天气、新闻、闲聊、技术问题）走 fallback。
 7. rewritten_query 一定要结合"最近对话"上下文，让单独看也能理解。
 """
@@ -171,6 +172,9 @@ def _tool_schema() -> dict[str, Any]:
         "cheaper": {"type": "boolean", "description": fields["cheaper"]},
         "whole_order": {"type": "boolean", "description": fields["whole_order"]},
         "reorder_item": {"type": "string", "description": fields["reorder_item"]},
+        "history_item": {**nullable_int, "description": fields["history_item"]},
+        "history_search": {**nullable_int, "description": fields["history_search"]},
+        "history_conversation": {**nullable_int, "description": fields["history_conversation"]},
     }
     return {
         "type": "function",
@@ -205,6 +209,9 @@ def english_args(raw: dict[str, Any]) -> dict[str, Any]:
         "cheaper": raw.get("cheaper") is True,
         "whole_order": raw.get("whole_order") is True,
         "reorder_item": " ".join(str(raw.get("reorder_item") or "").split()),
+        "history_item": positive(raw.get("history_item")),
+        "history_search": positive(raw.get("history_search")),
+        "history_conversation": positive(raw.get("history_conversation")),
     }
 
 
@@ -219,8 +226,10 @@ def clear_route_cache() -> None:
 
 def route(query: str, session: AgentSession, timeout: float = 6.0) -> IntentDecision:
     """主入口。LLM 失败时抛异常，由 orchestrator 决定降级。"""
-    stateless = not session.history_for_router() and not (is_english() and _english_state(session))
-    cache_key = " ".join((query or "").split()) if stateless else None
+    # A first turn is keyed on everything the router reads, so a shopper with earlier
+    # products (which the router sees) still hits when they open a chat the same way.
+    first_turn = not session.history_for_router()
+    cache_key = _build_user_content(" ".join((query or "").split()), session) if first_turn else None
     if cache_key:
         cached = _FIRST_TURN_CACHE.get(cache_key)
         if cached is not None:
@@ -315,6 +324,24 @@ def _english_state(session: AgentSession) -> list[str]:
     elif pending is not None and pending.kind == "cart_pick":
         choices = _numbered(pending.data.get("candidates") or [])
         sections.append(f"Waiting for the shopper to say which product to add:\n{choices}")
+    if session.product_trail:
+        lines = "\n".join(
+            f"{i}. {item['action']} on {item['at']}: {str(item['title'])[:90]}"
+            for i, item in enumerate(session.product_trail, start=1)
+        )
+        sections.append(f"Products the shopper bought, added or opened before, newest first (history_item counts these; positions never do):\n{lines}")
+    if session.search_trail:
+        lines = "\n".join(
+            f"{i}. “{item['query'][:80]}”" + (f" ({item['sub_category']})" if item.get("sub_category") else "") + f" on {item['at']}"
+            for i, item in enumerate(session.search_trail, start=1)
+        )
+        sections.append(f"Searches the shopper made before, newest first (history_search counts these):\n{lines}")
+    if session.conversation_trail:
+        lines = "\n".join(
+            f"{i}. {item['at']}: {item['title']}. {str(item['summary'])[:200]}"
+            for i, item in enumerate(session.conversation_trail, start=1)
+        )
+        sections.append(f"Earlier conversations with the shopper, newest first (history_conversation counts these):\n{lines}")
     return sections
 
 

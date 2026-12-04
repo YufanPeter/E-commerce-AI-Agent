@@ -139,6 +139,7 @@ protocol PreferenceServicing {
     func undoMemory(userID: String, undoToken: String) async throws -> MemoryActionResult
     func setPersonalization(userID: String, enabled: Bool) async throws -> MemoryViewPayload
     func clearMemory(userID: String) async throws -> MemoryViewPayload
+    func forgetConversation(userID: String, sessionID: String) async throws -> MemoryViewPayload
 }
 
 protocol MediaUploadServicing {
@@ -697,6 +698,10 @@ final class RESTPreferenceService: PreferenceServicing {
 
     func clearMemory(userID: String) async throws -> MemoryViewPayload {
         try await memoryRequest("memory/\(userID)", method: "DELETE")
+    }
+
+    func forgetConversation(userID: String, sessionID: String) async throws -> MemoryViewPayload {
+        try await memoryRequest("memory/\(userID)/conversations/\(sessionID)", method: "DELETE")
     }
 
     private func memoryRequest<T: Decodable>(_ path: String, method: String, body: [String: String]? = nil) async throws -> T {
@@ -1322,6 +1327,8 @@ extension Product {
         )
         self.faqs = payload.faqs
         self.referenceOnly = payload.priceType == "reference"
+        self.rating = payload.catalogSource?.averageRating
+        self.ratingCount = payload.catalogSource?.ratingNumber
     }
 }
 
@@ -1359,5 +1366,40 @@ private extension ProductReview {
             content: evidence.snippet,
             polarity: nil
         )
+    }
+}
+
+extension RESTProductService {
+    /// 商品要点；后端写不出来或请求失败时返回空数组，页面退回显示商家原文。
+    func fetchHighlights(productID: String) async -> [ProductHighlight] {
+        var request = URLRequest(url: baseURL.appendingPathComponent("products/\(productID)/highlights"))
+        request.timeoutInterval = 30
+        guard
+            let (data, response) = try? await session.data(for: request),
+            let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+            let envelope = try? JSONDecoder().decode(ProductHighlightEnvelope.self, from: data)
+        else {
+            return []
+        }
+        return envelope.highlights
+    }
+}
+
+extension RESTProductService {
+    /// 最近的订单，连同每个商品的图片地址（订单表里不存图）。
+    func fetchOrders(userID: String = UserIdentity.defaultUserID) async throws -> (orders: [OrderPayload], images: [String: URL]) {
+        let url = baseURL.appendingPathComponent("orders").appendingPathComponent(userID)
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw RESTServiceError.invalidResponse
+        }
+        let orders = try JSONDecoder().decode(OrderListEnvelope.self, from: data).orders
+        let ids = Array(Set(orders.flatMap { $0.lines.map(\.productID) }))
+        guard !ids.isEmpty else { return (orders, [:]) }
+        let products = (try? await fetchProducts(productIDs: ids)) ?? []
+        let images = products.reduce(into: [String: URL]()) { result, payload in
+            if let url = Product(payload: payload).imageURL { result[payload.productID] = url }
+        }
+        return (orders, images)
     }
 }

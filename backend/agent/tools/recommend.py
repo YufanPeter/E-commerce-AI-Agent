@@ -12,6 +12,7 @@ It deliberately does not hide empty results or generate response copy directly.
 
 import logging
 import os
+import re
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -23,8 +24,10 @@ from i18n import en as english
 from i18n import is_english
 from catalog_config import PROFILE
 from search.query_decomposer import SubRequest, decompose_query
-from search.query_understanding import ParsedQuery
-from search.search_service import ProductHit, SearchResult, SearchService, confirmed_tier
+from search.query_understanding import ParsedQuery, expand_sub_categories
+from search.catalog_search import _MODEL_SHAPED
+from search.search_service import ProductHit, SearchResult, SearchService
+from store.numeric_attributes import describe
 
 
 logger = logging.getLogger(__name__)
@@ -104,6 +107,40 @@ def _diversify(
     return primary[:top_k]
 
 
+_DEVICE_WORDS = {"iphone": "iPhone", "ipad": "iPad", "samsung": "Samsung", "galaxy": "Galaxy", "pixel": "Pixel"}
+
+
+def _device_name(device: str) -> str:
+    """"iphone_14_pro_max" -> "iPhone 14 Pro Max"."""
+    words = device.split("_")
+    return " ".join(_DEVICE_WORDS.get(w, w if any(ch.isdigit() for ch in w) else w.title()) for w in words)
+
+
+def _normalized_device(device: str) -> str:
+    """Stored values are not all spelled alike: "iphone_12pro_max" is "iphone_12_pro_max"."""
+    return re.sub(r"(\d)(?=[a-z])", r"\1_", device.lower())
+
+
+def _model_order(device: str) -> tuple[int, int]:
+    """Newest first: "iphone_14_pro_max" sorts above "iphone_14" and "iphone_8"."""
+    number = re.search(r"\d+", device)
+    return (int(number.group()) if number else 0, len(device))
+
+
+def _condition_names(parsed: ParsedQuery) -> list[str]:
+    """Plain names of the conditions a search applied, to say which ones a retry dropped."""
+    names = [f"works with {_device_name(d)}" for d in parsed.compatible_with or []]
+    names += [f"brand {brand}" for brand in parsed.brand_include or []]
+    if parsed.max_price is not None:
+        names.append(f"under ${parsed.max_price:g}")
+    if parsed.min_price is not None:
+        names.append(f"over ${parsed.min_price:g}")
+    names += [value.replace("_", " ") for value in parsed.features or []]
+    names += [f"no {term}" for term in parsed.excluded_attributes or []]
+    names += [describe(c) for c in parsed.numeric or []]
+    return names
+
+
 class RecommendTool:
     name: str = "recommend"
 
@@ -119,6 +156,7 @@ class RecommendTool:
         self._decompose = decomposer or decompose_query
         # Product facts provide price ranges for deterministic display copy.
         self._products = product_store
+        self._types: list[str] | None = None
 
     def _get_service(self) -> SearchService:
         if self._service is None:
@@ -249,9 +287,9 @@ class RecommendTool:
             lower = max(lo_p, lo_budget) if lo_budget is not None else lo_p
             return max(0.0, min(1.0, (upper - lower) / (hi_p - lo_p)))
 
-        def _key(h: ProductHit) -> tuple[int, float]:
-            fit = (float(getattr(h, "score", 0.0) or 0.0) - lo) / span + _BUDGET_FIT_WEIGHT * _fraction(h)
-            return confirmed_tier(h, parsed), fit
+        def _key(h: ProductHit) -> float:
+            # Listing confirmations are already part of the search score.
+            return (float(getattr(h, "score", 0.0) or 0.0) - lo) / span + _BUDGET_FIT_WEIGHT * _fraction(h)
 
         return sorted(hits, key=_key, reverse=True)
 
@@ -262,6 +300,11 @@ class RecommendTool:
         slots: dict[str, Any],
     ) -> ToolResult:
         top_k = int(slots.get("top_k", DEFAULT_TOP_K))
+        remembered = slots.get("history_search")
+        if remembered:
+            # "Do you remember I searched for airpods": run that search again, as it was worded.
+            result = self._run_single(remembered["query"], session, top_k=top_k, base=None)
+            return _recalled(result, remembered)
         # RefineTool injects ``base_parsed`` so current constraints merge with prior intent.
         base = slots.get("base_parsed")
 
@@ -534,6 +577,90 @@ class RecommendTool:
             )
         return self._run_single(label or query, session, top_k=top_k, base=None, exclude_seen=True)
 
+    def _without_carried_conditions(
+        self, query: str, session: AgentSession, base: ParsedQuery, result: SearchResult, search_kwargs: dict[str, Any],
+    ) -> tuple[SearchResult, list[str]]:
+        """Nothing matched with the conditions carried from earlier turns: search this turn alone.
+
+        The router decides what a follow-up takes back, and it can miss one ("show all phone
+        cases" after "cases for the iPhone 15"). An empty page would then repeat itself. The
+        retry is used only when this turn names what it wants, so "under $10" never turns into
+        a search across the whole catalog, and the reply says which conditions were dropped.
+        """
+        alone = self._search(self._get_service(), query, session, **{**search_kwargs, "base": None})
+        named = alone.parsed.sub_category or alone.parsed.category
+        if not alone.hits or not named:
+            return result, []
+        dropped = [label for label in _condition_names(result.parsed) if label not in _condition_names(alone.parsed)]
+        return (alone, dropped) if dropped else (result, [])
+
+    def _above_budget(
+        self, query: str, session: AgentSession, result: SearchResult, search_kwargs: dict[str, Any],
+    ) -> tuple[SearchResult, float | None]:
+        """Nothing fits the budget: show the cheapest matches above it, cheapest first.
+
+        Otherwise the reply can only guess a higher budget ("Sony under $60") and the guess
+        can still come back empty when the cheapest Sony pair costs $62.90.
+        """
+        cap = result.parsed.max_price
+        wider_parsed = replace(result.parsed, max_price=None, price_target=None)
+        wider = self._search(self._get_service(), query, session, **{**search_kwargs, "base": None, "parsed": wider_parsed})
+        if not wider.hits:
+            return result, None
+        hits = sorted(wider.hits, key=lambda h: h.min_price if h.min_price is not None else h.base_price)
+        return replace(wider, hits=hits), cap
+
+    def _catalog_types(self) -> list[str]:
+        """Every product type the catalog sells, so follow-ups never point at an empty shelf."""
+        if self._types is None:
+            try:
+                import sqlite3
+                from contextlib import closing
+
+                with closing(sqlite3.connect(self._get_products().db_path)) as conn:
+                    self._types = [row[0] for row in conn.execute(
+                        "SELECT DISTINCT sub_category FROM products WHERE sub_category IS NOT NULL ORDER BY 1"
+                    )]
+            except Exception as exc:  # noqa: BLE001 - the reply just has less to go on
+                logger.warning("Listing product types failed: %r", exc)
+                return []
+        return self._types
+
+    def _device_models(self, parsed: ParsedQuery) -> tuple[str, list[str]]:
+        """The model the shopper named, if any, and the newest models listings of this type name.
+
+        Follow-ups are written by the model, which would otherwise suggest "cases for the
+        iPhone 15" when no listing fits one and send the shopper to an empty page.
+        """
+        # A speaker search that names no phone has no models to talk about.
+        if not getattr(parsed, "sub_category", None) or not getattr(parsed, "compatible_with", None):
+            return "", []
+        types = expand_sub_categories([parsed.sub_category])
+        # Cases and protectors are made per model; a charger listing that names every iPhone
+        # would make "cases for the iPhone 15" look available.
+        types = [label for label in types if _MODEL_SHAPED.search(label)] or types
+        try:
+            import sqlite3
+            from contextlib import closing
+
+            with closing(sqlite3.connect(self._get_products().db_path)) as conn:
+                rows = conn.execute(
+                    f"""SELECT DISTINCT a.value FROM product_attributes a JOIN products p USING (product_id)
+                        WHERE a.attribute = 'compatible_device' AND p.sub_category IN ({",".join("?" * len(types))})""",
+                    types,
+                ).fetchall()
+        except Exception as exc:  # noqa: BLE001 - the reply just has less to go on
+            logger.warning("Listing models failed: %r", exc)
+            return "", []
+        named = next((d for d in getattr(parsed, "compatible_with", None) or [] if any(ch.isdigit() for ch in d)), "")
+        family = (named or next(iter(getattr(parsed, "compatible_with", None) or []), "")).split("_")[0]
+        models = sorted({
+            value for value in (_normalized_device(raw) for (raw,) in rows)
+            if "_" in value and any(ch.isdigit() for ch in value) and value != named
+            and (not family or value.startswith(f"{family}_"))
+        }, key=_model_order, reverse=True)
+        return (_device_name(named) if named else ""), [_device_name(value) for value in models[:6]]
+
     def _run_single(
         self,
         query: str,
@@ -542,15 +669,21 @@ class RecommendTool:
         base: Any,
         parsed: ParsedQuery | None = None,
         exclude_seen: bool = False,
+        exclude_ids: set[str] | None = None,
+        diversify: bool | None = None,
     ) -> ToolResult:
         # 宽泛浏览（首轮、未承接 refine）时多召回一个候选池，便于做多样性筛选；
         # refine（base 非空）是聚焦的承接式追问，保持原样不打散。
-        want_diversity = base is None and parsed is None
+        # "Something like X" also browses: five of X's own brand would hide the alternatives.
+        want_diversity = diversify if diversify is not None else (base is None and parsed is None)
         pool_k = top_k * _DIVERSITY_POOL_MULTIPLIER if want_diversity else top_k
         search_kwargs: dict[str, Any] = {"top_k_products": pool_k, "base": base}
         if parsed is not None:
             search_kwargs["parsed"] = parsed
         seen = set(session.recall_seen()) if exclude_seen else set()
+        if exclude_ids:
+            # "Something like X" must not offer X itself.
+            search_kwargs["top_k_products"] = pool_k + len(exclude_ids)
         if seen:
             # 已展示的商品会占掉召回名额，按数量放大，保证去重后还有新商品可选
             search_kwargs["top_k_products"] = pool_k + len(seen)
@@ -561,16 +694,25 @@ class RecommendTool:
             session,
             **search_kwargs,
         )
-        if seen:
-            result = replace(result, hits=[h for h in result.hits if h.product_id not in seen])
+        if seen or exclude_ids:
+            hidden = seen | set(exclude_ids or ())
+            result = replace(result, hits=[h for h in result.hits if h.product_id not in hidden])
+        relaxed: list[str] = []
+        if not result.hits and isinstance(base, ParsedQuery) and not seen and parsed is None:
+            result, relaxed = self._without_carried_conditions(query, session, base, result, search_kwargs)
+        over_budget: float | None = None
+        if not result.hits and not seen and isinstance(result.parsed, ParsedQuery) and result.parsed.max_price:
+            result, over_budget = self._above_budget(query, session, result, search_kwargs)
 
         # Apply diversity only when the user did not specify a brand.
         if want_diversity and not getattr(result.parsed, "brand_include", None):
             caps: list[tuple[Callable[[ProductHit], str], int]] = [
                 (lambda h: _canonical_brand(h.brand), _MAX_PER_BRAND),
             ]
-            # Add a subcategory cap only when browsing an entire category.
-            if not getattr(result.parsed, "sub_category", None):
+            # Cap each subcategory when browsing a category or a type that spans several leaves
+            # ("Activewear" is shorts, socks and running shoes; five shorts would hide the rest).
+            sub_category = getattr(result.parsed, "sub_category", None)
+            if not sub_category or len(expand_sub_categories([sub_category])) > 1:
                 caps.append((lambda h: h.sub_category or "", _MAX_PER_SUBCATEGORY))
             hits = _diversify(self._apply_budget_fit_bonus(result.hits, result.parsed), top_k, caps)
         else:
@@ -595,7 +737,14 @@ class RecommendTool:
             "category": result.parsed.category,
             "max_price": result.parsed.max_price,
             "unavailable_terms": list(getattr(result.parsed, "unavailable_terms", None) or []),
+            "instead_of": getattr(result.parsed, "instead_of", None),
+            "relaxed": relaxed,
+            "over_budget": over_budget,
         }
+        device_gap, listed_models = self._device_models(result.parsed)
+        if hits:
+            device_gap = ""
+        summary["listed_models"] = listed_models
 
         payload = {
             "query": query,
@@ -624,20 +773,52 @@ class RecommendTool:
             hint = "检索系统认为 query 过于模糊，请引导用户补充关键信息（品类、预算、用途）。"
         elif unavailable:
             hint = f"商品库里没有用户点名的「{unavailable}」。请坦诚说明没有，不要假装有，追问里给相近品类或品牌的方向。"
+        elif device_gap and listed_models:
+            hint = (
+                f"没有商品写明适配 {device_gap}。商品里写到的型号有：{'、'.join(listed_models)}。"
+                "坦诚说明，追问只能推荐这些型号或不限型号，不要推荐库里没有的型号。"
+            )
         elif not hits:
             hint = "本次未命中任何商品，请坦诚告知用户并给出可能放宽的方向建议。"
+        elif relaxed and hits:
+            hint = f"加上之前的条件（{'、'.join(relaxed)}）没有匹配的商品，这 {len(hits)} 款去掉了这些条件。开场白先说明这一点。"
+        elif over_budget and hits:
+            hint = (
+                f"${over_budget:g} 以内没有符合条件的商品。这 {len(hits)} 款是超出预算里最便宜的，"
+                "按价格从低到高排。开场白先说明预算内没有，再说最便宜的要多少钱。"
+            )
+        elif getattr(result.parsed, "instead_of", None):
+            hint = (
+                f"商品库不卖「{result.parsed.instead_of}」本身，这 {len(hits)} 款是它的配件。"
+                "开场白先坦诚说明这一点，再介绍配件。"
+            )
         else:
             hint = f"已为用户找到 {len(hits)} 款商品，请为每款写一句约 40 字的总结，说清核心卖点并补上适用人群或场景，不要只写一个短语。"
             memory_hint = _personalization_hint(payload["personalization"], session)
             if memory_hint:
                 hint = f"{hint}{memory_hint}"
+            if listed_models:
+                hint = f"{hint}追问如果要点名具体型号，只能用这些：{'、'.join(listed_models)}。"
         if is_english():
             hint = english.search_hint(
                 len(hits), showing_more=exclude_seen, vague=result.parsed.needs_clarification,
                 unavailable=", ".join(getattr(result.parsed, "unavailable_terms", None) or []),
+                instead_of=getattr(result.parsed, "instead_of", None) or "",
+                relaxed=", ".join(relaxed),
+                device_gap=device_gap,
+                listed_models=", ".join(listed_models),
+                over_budget=over_budget,
             )
             if hits:
                 hint = f"{hint} {_personalization_hint(payload['personalization'], session)}".strip()
+                if listed_models:
+                    hint = f"{hint} {english.MODEL_FOLLOWUP_HINT.format(models=', '.join(listed_models))}"
+        # With nothing found, or only accessories for something not sold, the follow-ups are
+        # the shopper's way forward; one naming a type the catalog lacks is another dead end.
+        types = self._catalog_types() if not hits or summary["instead_of"] else []
+        if types and not device_gap:
+            template = english.TYPES_FOLLOWUP_HINT if is_english() else "追问里点名的商品类型只能从商品库有的这些里选：{types}。"
+            hint = f"{hint} {template.format(types=', '.join(types))}".strip()
 
         return ToolResult(
             tool_name=self.name,
@@ -743,6 +924,20 @@ class RecommendTool:
 # "看更多"的召回量：基础量 + 每个已展示商品再多召回这么多 chunk（一个商品有多个 chunk）。
 _MORE_BASE_CHUNKS = 50
 _MORE_CHUNKS_PER_SEEN = 10
+
+
+def _recalled(result: ToolResult, remembered: dict[str, Any]) -> ToolResult:
+    """An earlier search run again: the reply first confirms it is remembered."""
+    query, at = remembered["query"], remembered.get("at") or ""
+    if is_english():
+        note = (f"The shopper asked about an earlier search: they searched for “{query}” on {at}. Answer that first, "
+                f"plainly (\"Yes, you searched for … on …\" or \"Last time you searched for … on …\", with the date as a "
+                f"month and day), naming what they looked for in a few natural words rather than quoting their message, "
+                f"then say these are the results again.")
+    else:
+        note = f"用户在问之前的搜索：他在 {at} 搜过「{query}」。开场先直接回答这一点（如“记得，你在…搜过…”），再说明下面是这次搜索的结果。"
+    payload = {**result.payload, "remembered_query": query}
+    return replace(result, payload=payload, composer_hint=f"{note} {result.composer_hint or ''}".strip())
 
 
 def _personalization_hint(signals: list[dict[str, Any]], session: AgentSession) -> str:

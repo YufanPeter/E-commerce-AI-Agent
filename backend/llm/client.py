@@ -58,11 +58,15 @@ def _openai_client(
 ) -> OpenAI:
     from openai import OpenAI
 
+    from llm import curl_transport
+
+    transport = curl_transport.transport_or_none()
     return OpenAI(
         api_key=api_key,
         base_url=base_url,
         timeout=timeout,
         max_retries=max_retries,
+        http_client=httpx.Client(transport=transport, timeout=timeout) if transport else None,
     )
 
 
@@ -683,12 +687,15 @@ def get_rerank_client() -> Any:
     timeout = float(
         os.getenv("RERANK_TIMEOUT", os.getenv("DASHSCOPE_TIMEOUT", "30"))
     )
+    from llm import curl_transport
+
     primary = httpx.Client(
         headers={
             "Authorization": f"Bearer {dashscope_key}",
             "Content-Type": "application/json",
         },
         timeout=timeout,
+        transport=curl_transport.transport_or_none(),
     )
     zhipu_key = os.getenv("ZHIPU_API_KEY")
     fallback = (
@@ -698,6 +705,7 @@ def get_rerank_client() -> Any:
                 "Content-Type": "application/json",
             },
             timeout=timeout,
+            transport=curl_transport.transport_or_none(),
         )
         if zhipu_key
         else None

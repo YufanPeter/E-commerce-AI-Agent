@@ -8,6 +8,10 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STORAGE_DIR = PROJECT_ROOT / "backend" / "storage"
 AMAZON_DATA_DIR = PROJECT_ROOT / "amazon_dense_10k"
+# The demo catalog also holds sessions, carts and memory; tests point it at a copy.
+DEMO_DB_PATH = Path(
+    os.environ.get("CARTPILOT_DEMO_DB") or STORAGE_DIR / "ecommerce_agent.sqlite3"
+).expanduser().resolve()
 AMAZON_DB_PATH = Path(
     os.environ.get("CARTPILOT_AMAZON_DB") or STORAGE_DIR / "amazon" / "v2" / "catalog.sqlite3"
 ).expanduser().resolve()
@@ -63,7 +67,7 @@ class CatalogProfile:
 def _demo_profile() -> CatalogProfile:
     return CatalogProfile(
         id="demo",
-        db_path=STORAGE_DIR / "ecommerce_agent.sqlite3",
+        db_path=DEMO_DB_PATH,
         locale="zh",
         currency="CNY",
         search_backend="rag",
@@ -107,8 +111,9 @@ def _amazon_profile() -> CatalogProfile:
             llm_target_resolution=False,
             image_similarity=False,
             vector_evidence=False,
-            query_prefetch=False,
-            inferred_memory=False,
+            # The catalog parse of a first search starts while the router runs.
+            query_prefetch=llm,
+            inferred_memory=True,
             llm_memory=llm,
             reference_prices=False,
         ),

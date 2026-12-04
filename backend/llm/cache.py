@@ -21,11 +21,30 @@ import threading
 import time
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Any, Callable, Generic, Hashable, TypeVar
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Generic, Hashable, Iterator, TypeVar
 
 T = TypeVar("T")
 
 _MISSING = object()
+# Lifetime for entries stored inside ``entry_ttl``; None keeps each cache's own TTL.
+_ENTRY_TTL: ContextVar[float | None] = ContextVar("llm_cache_entry_ttl", default=None)
+
+
+@contextmanager
+def entry_ttl(seconds: float) -> Iterator[None]:
+    """Entries any ``TTLCache`` stores inside this block live ``seconds``.
+
+    Warming the popular searches runs their turns inside it, so the answers outlive the
+    usual few minutes. Work handed to another thread keeps it only if that thread runs in
+    a copy of this context (``contextvars.copy_context().run``).
+    """
+    token = _ENTRY_TTL.set(seconds)
+    try:
+        yield
+    finally:
+        _ENTRY_TTL.reset(token)
 
 
 def cache_ttl_seconds(default: float = 600.0) -> float:
@@ -76,8 +95,9 @@ class TTLCache(Generic[T]):
     def set(self, key: Hashable, value: T) -> None:
         if not self.enabled:
             return
+        ttl = _ENTRY_TTL.get() or self._ttl
         with self._lock:
-            self._data[key] = (time.monotonic() + self._ttl, value)
+            self._data[key] = (time.monotonic() + ttl, value)
             self._data.move_to_end(key)
             while len(self._data) > self._maxsize:
                 self._data.popitem(last=False)

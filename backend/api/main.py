@@ -32,8 +32,10 @@ from fastapi.concurrency import iterate_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from agent import memory_service
+from agent import conversation_digest, memory_service
+from api import hot_queries
 from api import products as products_router
+from api.hot_queries import _HOT_PAIRS_SQL, _hot_search_term  # noqa: F401 - imported by tests
 from catalog_config import PROFILE
 from i18n import en as english
 from i18n import is_english, t
@@ -304,19 +306,34 @@ def _attach_user_memory(session: Any, user_id: str | None) -> None:
     inferred = memory_service.inferred_signals(_user_memory, clean_user_id)
     if inferred:
         session.user_profile["_inferred"] = inferred
+    session.product_trail = memory_service.product_trail(_user_memory, clean_user_id)
+    session.search_trail = memory_service.search_trail(_user_memory, clean_user_id)
+    session.conversation_trail = conversation_digest.conversation_trail(_user_memory, clean_user_id, session.session_id)
 
 
-def _apply_realtime_preference_updates(query: str, session: Any) -> list[dict[str, Any]]:
+def _remember_before_turn(query: str, session: Any) -> list[dict[str, Any]]:
+    """Read lasting facts from the message before the turn runs.
+
+    "I avoid fragrance, show me moisturizers" then searches without fragrance already, and
+    the reply can say what was remembered instead of ignoring it. The model's slower reading
+    still runs in the background and shows up on the memory page.
+    """
+    session.turn_memory = []
     user_id = getattr(session, "user_id", None)
-    if not user_id:
+    if not user_id or not (query or "").strip():
         return []
     session_id = getattr(session, "session_id", None)
-    events = memory_service.process_utterance(_user_memory, user_id, query, session_id)
+    try:
+        memory = memory_service.remember_from_turn(_user_memory, user_id, query, session_id)
+    except Exception:  # noqa: BLE001 - memory must never stop the conversation
+        logger.exception("Reading memory from the message failed")
+        return []
     if PROFILE.capabilities.llm_memory:
-        memory_service.extract_in_background(_user_memory, user_id, query, session_id, events)
-    if events:
-        session.user_profile = _user_memory.get_preference(user_id).to_dict()
-    return events
+        memory_service.extract_in_background(_user_memory, user_id, query, session_id, memory.events or memory.notes)
+    if memory.events:
+        _attach_user_memory(session, user_id)
+    session.turn_memory = memory.notes
+    return memory.events
 
 
 @app.on_event("startup")
@@ -357,6 +374,10 @@ def _warmup() -> None:
                 logger.warning("视觉索引预热跳过：%r", exc)
             _warmup_status.update(status="ready", message="Agent/SearchService warmup completed.")
             logger.info("Warmup done: models are hot.")
+            if os.getenv("HOT_QUERY_WARMUP", "1").strip().lower() not in {"0", "false", "no", "off"}:
+                # Today's popular searches answer from the caches; a new day's pool is warmed in turn.
+                threading.Thread(target=hot_queries.warm_daily, args=(_get_agent,),
+                                 name="hot-query-warmup", daemon=True).start()
         except Exception as exc:  # noqa: BLE001 - warmup must not prevent startup
             _warmup_status.update(status="failed", message=f"Warmup failed: {type(exc).__name__}: {exc}")
         logger.exception("Warmup failed; the service remains available but the first query will be slower")
@@ -387,8 +408,8 @@ def health() -> dict[str, str]:
 
 
 @app.get("/warmup")
-def warmup_status() -> dict[str, str]:
-    return dict(_warmup_status)
+def warmup_status() -> dict[str, Any]:
+    return {**_warmup_status, "hot_queries": dict(hot_queries.LAST_WARM)}
 
 
 @app.get("/llm/status")
@@ -501,6 +522,14 @@ def undo_memory(user_id: str, req: PreferenceUndoRequest) -> dict[str, Any]:
     return {"message": t("memory.restored"), "view": memory_service.build_view(_user_memory, clean_user_id)}
 
 
+@app.delete("/memory/{user_id}/conversations/{session_id}")
+def forget_conversation(user_id: str, session_id: str) -> dict[str, Any]:
+    """Forget what one conversation was about, e.g. when the shopper deletes it in the app."""
+    clean_user_id = _memory_user(user_id)
+    _user_memory.delete_digest(clean_user_id, session_id)
+    return memory_service.build_view(_user_memory, clean_user_id)
+
+
 @app.delete("/memory/{user_id}")
 def clear_memory(user_id: str) -> dict[str, Any]:
     """彻底忘掉这个用户：偏好、记忆、行为记录全部删除，不可恢复。"""
@@ -515,12 +544,13 @@ def chat(req: ChatRequest) -> ChatResponse:
         raise HTTPException(status_code=400, detail="query 不能为空")
     session = _sessions.get_or_create(req.session_id)
     _attach_user_memory(session, req.user_id)
+    memory_updates = _remember_before_turn(req.query, session)
     resp = _get_agent().handle_turn(req.query, session)
     memory_service.record_turn(_user_memory, session.user_id, session.session_id, resp.tool_result.to_dict(), req.query)
-    memory_updates = _apply_realtime_preference_updates(req.query, session)
     if memory_updates:
         resp.trace["memory_updates"] = memory_updates
     _sessions.save(session)  # Persist the turn so context survives a restart.
+    conversation_digest.update_digest(_user_memory, session)
     return ChatResponse(
         session_id=session.session_id,
         decision=resp.decision.to_dict(),
@@ -578,6 +608,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
             for abandoned_query in turn.replay:
                 record_abandoned_turn(session, abandoned_query)
         _attach_user_memory(session, req.user_id)
+        memory_updates = _remember_before_turn(req.query, session)
         agent = _get_agent()
         image = _resolve_image(req)
         image_base = products_router.image_base_url(request)
@@ -606,7 +637,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     break
                 # done 之前抽取本轮偏好更新并推送 memory_update（前端横幅依赖）
                 if ev["type"] == "done":
-                    for memory_event in _apply_realtime_preference_updates(req.query, session):
+                    for memory_event in memory_updates:
                         yield _format_sse("memory_update", memory_event)
                 if ev["type"] == "tool_result":
                     memory_service.record_turn(
@@ -616,6 +647,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     products_router.absolutize_image_urls(
                         (ev["data"] or {}).get("payload"), image_base
                     )
+                    products_router.warm_highlights((ev["data"] or {}).get("payload"))
                 yield _format_sse(ev["type"], ev["data"])
         except Exception as exc:  # noqa: BLE001 - every stream failure reaches the client
             logger.exception("Stream pipeline crashed")
@@ -628,6 +660,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
                     stream.close()
                 if _turn_gate.claim_save(turn):
                     _sessions.save(session)
+                    conversation_digest.update_digest(_user_memory, session)
             finally:
                 _turn_gate.finish(req.session_id, turn)
 
@@ -929,36 +962,13 @@ def _home_entry_product(store: Any, interest: dict[str, Any]) -> Any:
     return store.get_product_detail(row["product_id"]) if row else None
 
 
-def _hot_search_term(brand: str, sub_category: str) -> str:
-    """拼热搜词。中英混排的品牌（"Apple 苹果"）只取一段；纯英文品牌（"The Ordinary"）不能截断。"""
-    parts = brand.split()
-    has_chinese = any("\u4e00" <= char <= "\u9fff" for char in brand)
-    if len(parts) > 1 and has_chinese:
-        return f"{parts[0]}{sub_category}"
-    return f"{brand} {sub_category}" if parts[-1:] and parts[-1].isascii() else f"{brand}{sub_category}"
-
-
-# Amazon has thousands of small or generic brands, so only well-reviewed pairs are suggested.
-_HOT_PAIRS_SQL = {
-    False: (
-        "SELECT DISTINCT brand, sub_category FROM products "
-        "WHERE status='active' AND brand <> '' AND sub_category <> ''"
-    ),
-    True: (
-        "SELECT p.brand, p.sub_category FROM products p "
-        "JOIN amazon_product_metadata a ON a.product_id = p.product_id "
-        "WHERE p.status='active' AND p.brand <> '' AND a.is_generic_brand = 0 "
-        "GROUP BY p.brand, p.sub_category HAVING SUM(a.rating_number) >= 5000"
-    ),
-}
-
-
 @app.get("/suggestions")
 def get_suggestions() -> dict[str, Any]:
     """Return empty-state home categories and dynamic popular searches.
 
-    Suggestions are sampled from real brand/subcategory combinations and rotate on each
-    request, ensuring each term maps to inventory.
+    Popular searches are real brand/subcategory combinations and bare subcategories, so each
+    maps to inventory. They rotate on each request within the day's pool, which startup warms
+    into the caches (see ``api.hot_queries``).
     """
     import random
 
@@ -973,28 +983,8 @@ def get_suggestions() -> dict[str, Any]:
                 "GROUP BY category ORDER BY n DESC"
             ).fetchall()
         ]
-        # Real brand/subcategory combinations guaranteed to map to products.
-        pairs = [
-            (r["brand"], r["sub_category"])
-            for r in conn.execute(_HOT_PAIRS_SQL[PROFILE.search_backend == "catalog"]).fetchall()
-            if r["brand"].isascii()
-        ]
-        subcats = [
-            r["sub_category"]
-            for r in conn.execute(
-                "SELECT DISTINCT sub_category FROM products "
-                "WHERE status='active' AND sub_category <> ''"
-            ).fetchall()
-        ]
-
-    random.shuffle(pairs)
-    random.shuffle(subcats)
-    # Mix brand-specific terms with bare subcategories, all derived from inventory.
-    hot: list[str] = []
-    for brand, sub in pairs[:5]:
-        hot.append(_hot_search_term(brand, sub))
-    hot += subcats[:5]
-    random.shuffle(hot)
+    pool = hot_queries.daily_pool()
+    hot = random.sample(pool, min(8, len(pool)))
 
     return {
         "categories": cats,

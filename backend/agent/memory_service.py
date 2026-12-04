@@ -13,6 +13,8 @@ import logging
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from agent.memory_extractor import _STYLE_ALIASES, extract_preference_updates, extract_sensitive_terms
@@ -20,6 +22,7 @@ from agent.memory_inference import infer_suggestions
 from agent.memory_llm import ExtractedMemory, extract_with_llm, might_disclose
 from agent.tools.refine import parse_more_request
 from catalog_config import AMAZON_CATEGORIES, PROFILE
+from i18n import en as english
 from i18n import is_english
 from search.query_understanding import expand_brands
 from store.user_memory_store import (
@@ -167,9 +170,9 @@ def _summary(items: list[dict[str, Any]]) -> str:
     return (", " if is_english() else "、").join(labels)
 
 
-_ACTIVITY_LABELS = {"search": "搜索", "view_detail": "看了", "compare": "对比了", "add_cart": "加购了", "remove_cart": "移出了", "checkout": "下单了"}
+_ACTIVITY_LABELS = {"search": "搜索", "view_detail": "看了", "compare": "对比了", "choose": "选了", "add_cart": "加购了", "remove_cart": "移出了", "checkout": "下单了"}
 if is_english():
-    _ACTIVITY_LABELS = {"search": "Searched", "view_detail": "Viewed", "compare": "Compared", "add_cart": "Added", "remove_cart": "Removed", "checkout": "Ordered"}
+    _ACTIVITY_LABELS = {"search": "Searched", "view_detail": "Viewed", "compare": "Compared", "choose": "Picked", "add_cart": "Added", "remove_cart": "Removed", "checkout": "Ordered"}
 
 
 def _activity(store: UserMemoryStore, user_id: str, limit: int = 8) -> list[dict[str, Any]]:
@@ -238,6 +241,11 @@ def build_view(store: UserMemoryStore, user_id: str) -> dict[str, Any]:
         "groups": groups,
         "suggestions": [item_view(row) for row in suggested],
         "activity": _activity(store, user_id),
+        # Earlier conversations the assistant can recall; each can be forgotten on its own.
+        "conversations": [
+            {"session_id": row["session_id"], "title": row["title"], "summary": row["summary"], "at": row["updated_at"]}
+            for row in store.list_digests(user_id, limit=20)
+        ],
         "count": len(active),
     }
 
@@ -299,12 +307,70 @@ def _apply_extracted(store: UserMemoryStore, user_id: str, memories: list[Extrac
     return events
 
 
+@dataclass
+class TurnMemory:
+    """What this message taught the memory: saved updates, and short notes for the reply."""
+
+    events: list[dict[str, Any]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def remember_from_turn(store: UserMemoryStore, user_id: str, text: str, session_id: str | None) -> TurnMemory:
+    """Rules only, before the turn runs, so this turn's search already uses what was said."""
+    if is_english():
+        return _remember_english(store, user_id, text, session_id)
+    events = process_utterance(store, user_id, text, session_id)
+    return TurnMemory(events, [str(event.get("message") or "").removeprefix("已记住：") for event in events])
+
+
+def _remember_english(store: UserMemoryStore, user_id: str, text: str, session_id: str | None) -> TurnMemory:
+    from agent.memory_rules_en import CUES, catalog_brand, read_statements
+
+    if not CUES.search(text) or english.MEMORY_THIRD_PARTY_RE.search(text):
+        return TurnMemory()
+    memory = TurnMemory()
+    for statement in read_statements(text, catalog_brand):
+        if statement.kind == "allergy":
+            # Health facts wait for the shopper's confirmation, like every allergy.
+            store.suggest_item(user_id, MemoryKey("avoid_term", value=statement.value), source="stated", evidence=text, confidence=0.9, session_id=session_id)
+            memory.notes.append(f"you're allergic to {statement.value} (confirm it on your Memory page and I'll leave those products out)")
+            continue
+        update, note = _english_update(statement, text, session_id)
+        event = store.apply_update(user_id, update)
+        if event:
+            memory.events.append(event)
+            memory.notes.append(note)
+    if not memory.events:
+        # "Remember my budget is usually $40" and similar keep their older reading.
+        for event in _english_memory_update(store, user_id, text, session_id, source="stated"):
+            memory.events.append(event)
+            memory.notes.append(str(event.get("message") or "").removeprefix("Saved: "))
+    return memory
+
+
+def _english_update(statement: Any, text: str, session_id: str | None) -> tuple[PreferenceUpdate, str]:
+    common = {"source": "stated", "session_id": session_id, "evidence": text}
+    value = statement.value
+    if statement.kind in {"skin_type", "shoe_size"}:
+        category = AMAZON_CATEGORIES["美妆护肤" if statement.kind == "skin_type" else "服饰运动"]
+        label = _ATTR_LABELS[statement.kind]
+        update = PreferenceUpdate(
+            field="category_attr", value={"category": category, "key": statement.kind, "value": value},
+            message=f"Saved: {label} {value}", **common,
+        )
+        return update, f"your {label.lower()} is {value}"
+    field_name, message, note = {
+        "avoid_term": ("avoid_terms", f"Saved: avoid {value}", f"you avoid {value}"),
+        "brand_avoid": ("brand_exclude", f"Saved: never recommend {value}", f"you don't buy {value}"),
+        "brand_like": ("brand_include", f"Saved: prefer {value}", f"you prefer {value}"),
+    }[statement.kind]
+    return PreferenceUpdate(field=field_name, value=value, message=message, **common), note
+
+
 def process_utterance(store: UserMemoryStore, user_id: str, text: str, session_id: str | None) -> list[dict[str, Any]]:
     """规则抽取，同步执行，结果立即生效。"""
     if is_english():
-        if not re.match(r"\s*(?:remember\b|i usually\b|my (?:usual )?budget is usually\b)", text, re.I):
-            return []
-        return _english_memory_update(store, user_id, text, session_id, source="stated")
+        return _remember_english(store, user_id, text, session_id).events
     events: list[dict[str, Any]] = []
     for update in extract_preference_updates(text, user_id, session_id):
         event = store.apply_update(user_id, update)
@@ -333,15 +399,12 @@ def _english_memory_update(
     store: UserMemoryStore, user_id: str, text: str, session_id: str | None, source: str, keep_as_note: bool = False,
 ) -> list[dict[str, Any]]:
     clean = re.sub(r"^\s*remember(?: that)?\s+", "", text.strip(), flags=re.I).rstrip(".!?")
-    brand = re.fullmatch(r"i (?:usually |always )?(like|prefer|avoid|never buy) (.{1,55})", clean, re.I)
     budget = re.fullmatch(
         r"my (?:usual )?budget is (?:usually )?(?:between )?\$?(\d+(?:\.\d{1,2})?)(?:\s+(?:and|to)\s+\$?(\d+(?:\.\d{1,2})?))?",
         clean, re.I,
     )
-    if brand:
-        field = "brand_include" if brand[1].lower() in {"like", "prefer"} else "brand_exclude"
-        value: Any = brand[2].strip()
-    elif budget:
+    value: Any
+    if budget:
         field = "budget_range"
         value = {"budget_min": float(budget[1]) if budget[2] else None, "budget_max": float(budget[2] or budget[1])}
         if value["budget_min"] is not None and value["budget_min"] > value["budget_max"]:
@@ -361,7 +424,7 @@ def _english_memory_update(
 def _tell_english(store: UserMemoryStore, user_id: str, clean: str) -> dict[str, Any]:
     """Rules, then the model; anything still unstructured is kept as a note."""
     before = {row["item_id"] for row in store.list_items(user_id)}
-    events = _english_memory_update(store, user_id, clean, None, source="manual")
+    events = _remember_english(store, user_id, clean, None).events
     if not events and clean and PROFILE.capabilities.llm_memory and llm_extract_enabled():
         events = _apply_extracted(store, user_id, extract_with_llm(clean), clean, None)
     if not events and any(row["item_id"] not in before and row["status"] == SUGGESTED for row in store.list_items(user_id)):
@@ -449,9 +512,14 @@ def events_from_tool_result(tool_result: dict[str, Any], query: str) -> list[dic
         parsed = (payload.get("debug") or {}).get("parsed") or {}
         if not payload.get("products"):
             return []
+        # Similar items, accessories and a resumed conversation are not searches the shopper typed.
+        if payload.get("source") in {"similar", "accessories", "resume"}:
+            return []
         # "看更多"是同一次搜索的延续，算进去会重复计数，也会把分区小标题显示成用户的搜索词
         if parse_more_request(query) is not None:
             return []
+        # "Do you remember I searched for airpods" reruns that search; the log keeps its words.
+        query = payload.get("remembered_query") or query
         return [{
             "type": "search",
             "category": parsed.get("category"),
@@ -475,6 +543,10 @@ def events_from_tool_result(tool_result: dict[str, Any], query: str) -> list[dic
         action = payload.get("action")
         if action == "add" and payload.get("added"):
             return [_product_event("add_cart", payload["added"])]
+        if action == "ask_spec" and payload.get("product_id"):
+            # Picked to add, size or color still open: not a purchase signal, but the shopper
+            # will still call it "the headphones I added".
+            return [_product_event("choose", payload)]
         if action == "reorder":
             return [_product_event("add_cart", line) for line in payload.get("added_lines") or []]
         if action == "remove" and payload.get("removed"):
@@ -513,6 +585,82 @@ def _fill_product_facts(events: list[dict[str, Any]]) -> None:
                 event["title"] = event.get("title") or detail.title
     except Exception:  # noqa: BLE001 - 补不齐也不影响记录
         logger.warning("补全事件商品信息失败", exc_info=True)
+
+
+# Strongest action first: "the speaker I bought" should not resolve to one only viewed.
+_TRAIL_ACTIONS = {"checkout": "bought", "add_cart": "added to cart", "choose": "picked to add", "compare": "compared", "view_detail": "viewed"}
+
+
+def _local_day(created_at: Any) -> str:
+    """The shopper's calendar day for a logged time. SQLite stores UTC, so late evening
+    would otherwise read as tomorrow ("you searched for this on November 13")."""
+    text = str(created_at or "")
+    try:
+        moment = datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return text[:10]
+    return moment.astimezone().date().isoformat()
+
+
+def product_trail(store: UserMemoryStore, user_id: str | None, limit: int = 8) -> list[dict[str, Any]]:
+    """Products the shopper bought, added, compared or opened lately, newest first, one row each.
+
+    Lets a later turn, even in another conversation, say "the speaker I bought last time"
+    or "the stand I looked at yesterday" and reach that product instead of the screen.
+    """
+    if not user_id:
+        return []
+    try:
+        events = store.recent_events(user_id, days=90, limit=400)
+    except Exception:  # noqa: BLE001 - without the trail a reference just stays unresolved
+        logger.warning("Reading the product trail failed", exc_info=True)
+        return []
+    rank = list(_TRAIL_ACTIONS)
+    trail: dict[str, dict[str, Any]] = {}
+    for event in events:  # newest first
+        product_id, kind = event.get("product_id"), event.get("type")
+        if not product_id or kind not in _TRAIL_ACTIONS or not event.get("title"):
+            continue
+        row = trail.get(product_id)
+        if row is None:
+            trail[product_id] = {
+                "product_id": product_id, "title": event["title"], "sub_category": event.get("sub_category"),
+                "action": kind, "at": _local_day(event.get("created_at")),
+            }
+        elif rank.index(kind) < rank.index(row["action"]):
+            row["action"] = kind  # keep the newest date, show the strongest action
+    rows = list(trail.values())[:limit]
+    for row in rows:
+        row["action"] = _TRAIL_ACTIONS[row["action"]]
+    return rows
+
+
+def search_trail(store: UserMemoryStore, user_id: str | None, limit: int = 6) -> list[dict[str, Any]]:
+    """Searches the shopper made lately, newest first, one row per wording.
+
+    Lets "do you remember I searched for airpods" or "what did I search for last time"
+    reach that search instead of starting an unrelated one.
+    """
+    if not user_id:
+        return []
+    try:
+        events = store.recent_events(user_id, days=90, limit=400)
+    except Exception:  # noqa: BLE001 - without the trail the question is just searched
+        logger.warning("Reading the search trail failed", exc_info=True)
+        return []
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for event in events:  # newest first
+        payload = event.get("payload") or {}
+        query = " ".join(str(payload.get("query") or "").split())
+        key = query.casefold()
+        if event.get("type") != "search" or not query or key in seen or parse_more_request(query) is not None:
+            continue
+        seen.add(key)
+        rows.append({"query": query, "sub_category": payload.get("sub_category"), "at": _local_day(event.get("created_at"))})
+        if len(rows) == limit:
+            break
+    return rows
 
 
 def record_turn(store: UserMemoryStore, user_id: str | None, session_id: str | None, tool_result: dict[str, Any], query: str) -> None:

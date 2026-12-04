@@ -63,6 +63,8 @@ class ParsedQuery:
     # 用户点名、但商品库里没有的品牌或品类（「三星手机」「扫地机器人」）。
     # 非空时检索直接返回空结果，由话术坦诚说明，而不是拿相近的商品顶替。
     unavailable_terms: list[str] = field(default_factory=list)
+    # A device the catalog does not sell whose accessories are searched instead ("iPhone").
+    instead_of: str | None = None
     # Rejected ingredients or properties, checked against catalog attributes after recall.
     excluded_attributes: list[str] = field(default_factory=list)
     # Knowledge-graph signals; they only propose candidates, never filter.
@@ -73,6 +75,12 @@ class ParsedQuery:
     numeric: list[dict[str, object]] = field(default_factory=list)
     # Standalone search words written by the model; empty when rules parsed the turn.
     search_text: str = ""
+    # Wanted listing attribute values ("noise_cancelling", "leather", "waterproof").
+    # A listing that states one ranks higher; silence is not a miss.
+    features: list[str] = field(default_factory=list)
+    # Conditions in force that this turn takes back, as the model labelled them; ``None`` when
+    # rules parsed the turn, so withdrawal falls back to phrase matching.
+    withdrawn: list[str] | None = None
 
     @property
     def hard_filters(self) -> dict[str, object]:
@@ -104,12 +112,24 @@ class ParsedQuery:
         return cls(**{k: v for k, v in data.items() if k in allowed})
 
     def without(self, cleared: "Collection[str]") -> "ParsedQuery":
-        """Forget withdrawn constraints ("budget", "brand") so a later turn cannot inherit them."""
+        """Forget withdrawn constraints so a later turn cannot inherit them.
+
+        ``cleared`` names groups: budget, brand, measurements (numeric limits), exclusions
+        (rejected ingredients and properties), device (compatibility) and features.
+        """
         changes: dict[str, object] = {}
         if "budget" in cleared:
             changes.update(min_price=None, max_price=None, price_target=None)
         if "brand" in cleared:
             changes.update(brand_include=[], brand_exclude=[])
+        if "measurements" in cleared:
+            changes.update(numeric=[])
+        if "exclusions" in cleared:
+            changes.update(excluded_attributes=[], negative_ingredients=[])
+        if "device" in cleared:
+            changes.update(compatible_with=[])
+        if "features" in cleared:
+            changes.update(features=[])
         return replace(self, **changes) if changes else self
 
     def switches_from(self, base: "ParsedQuery") -> bool:
@@ -164,7 +184,9 @@ class ParsedQuery:
             excluded_attributes=union(self.excluded_attributes, base.excluded_attributes),
             aspects=union(self.aspects, base.aspects),
             use_cases=union(self.use_cases, base.use_cases),
-            compatible_with=union(self.compatible_with, base.compatible_with),
+            # A newly named device replaces the old one: the shopper switched phones.
+            compatible_with=replace_or_keep(self.compatible_with, base.compatible_with),
+            features=union(self.features, base.features),
         )
 
 
@@ -224,7 +246,10 @@ def load_taxonomy(db_path: Path = DEFAULT_DB_PATH) -> dict[str, object]:
     and expands canonical brands to stored variants. It is cached once per process.
     """
     if not db_path.exists():
-        return {"sub_to_cat": {}, "brands": [], "brand_expand": {}, "titles": [], "catalog_text": "", "brand_subs": {}, "groups": {}}
+        return {
+            "sub_to_cat": {}, "brands": [], "brand_expand": {}, "titles": [], "catalog_text": "", "brand_subs": {},
+            "groups": _collections(),
+        }
 
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
@@ -244,6 +269,7 @@ def load_taxonomy(db_path: Path = DEFAULT_DB_PATH) -> dict[str, object]:
     groups: dict[str, list[str]] = {}
     for group, label in group_rows:
         groups.setdefault(group, []).append(label)
+    groups.update(_collections())
 
     sub_to_cat: dict[str, str] = {}
     raw_brands: set[str] = set()
@@ -290,6 +316,17 @@ def load_taxonomy(db_path: Path = DEFAULT_DB_PATH) -> dict[str, object]:
         "brand_subs": {brand: sorted(subs) for brand, subs in brand_subs.items()},
         "groups": groups,
     }
+
+
+def _collections() -> dict[str, list[str]]:
+    """Named sets of types from the taxonomy file ("Activewear"), which span groups."""
+    from store.import_amazon import TAXONOMY_PATH
+
+    try:
+        taxonomy = json.loads(TAXONOMY_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {name: list(spec["members"]) for name, spec in taxonomy.get("collections", {}).items()}
 
 
 def expand_sub_categories(names: list[str]) -> list[str]:

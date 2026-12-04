@@ -9,7 +9,7 @@ user, and prices must appear in the query.
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 import json
 import logging
@@ -19,12 +19,13 @@ from typing import Any
 
 from catalog_config import AMAZON_CATEGORIES, PROFILE
 from i18n import en as english
+from llm.cache import Deduper
 from llm.client import get_client, get_model_id
 from search.llm_parser import _extract_tool_arguments, _coerce_float
 from search.query_understanding import ParsedQuery
-from store.attribute_rules import DESCRIPTION, TITLE, _DEVICES, extract_multi
+from store.attribute_rules import DESCRIPTION, TITLE, _DEVICES, extract_multi, wanted_values
 from store.import_amazon import TAXONOMY_PATH, brand_key
-from store.numeric_attributes import numeric_attributes, rule_constraints, stated_constraint, unit_pattern
+from store.numeric_attributes import describe, numeric_attributes, rule_constraints, stated_constraint, unit_pattern
 from store.product_store import english_brand_named
 
 
@@ -87,6 +88,8 @@ class CatalogVocabulary:
     accessory_labels: frozenset[str] = frozenset()
     aspects: tuple[str, ...] = ()
     use_cases: tuple[str, ...] = ()
+    # Collections that stand in for a device the catalog does not sell ("iPhone" -> its accessories).
+    stand_ins: dict[str, re.Pattern[str]] = field(default_factory=dict)
 
     @property
     def product_types(self) -> list[str]:
@@ -98,6 +101,15 @@ class CatalogVocabulary:
 
     def match_types(self, text: str) -> tuple[str | None, list[str], str | None]:
         """Return the wanted type, excluded types, and any out-of-catalog phrase."""
+        wanted, excluded, outside = self._read_types(text)
+        # A device name beside a catalog type ("iPhone 15 screen protector") is compatibility.
+        return (wanted[0] if wanted else None), excluded, (None if wanted else outside)
+
+    def named_types(self, text: str) -> list[str]:
+        """Every type the text names and does not negate, in reading order."""
+        return self._read_types(text)[0]
+
+    def _read_types(self, text: str) -> tuple[list[str], list[str], str | None]:
         hits = sorted(
             ((m.start(), m.end(), key) for key, pattern in self.patterns.items() for m in pattern.finditer(text)),
             key=lambda hit: (-(hit[1] - hit[0]), hit[0]),
@@ -115,8 +127,7 @@ class CatalogVocabulary:
                 excluded.append(key)
             else:
                 wanted.append(key)
-        # A device name beside a catalog type ("iPhone 15 screen protector") is compatibility.
-        return (wanted[0] if wanted else None), list(dict.fromkeys(excluded)), (None if wanted else outside)
+        return list(dict.fromkeys(wanted)), list(dict.fromkeys(excluded)), outside
 
     def canonical_brand(self, name: str) -> str | None:
         return self.brands.get(brand_key(name or ""))
@@ -147,7 +158,10 @@ def load_vocabulary(conn: sqlite3.Connection) -> CatalogVocabulary:
     taxonomy = json.loads(TAXONOMY_PATH.read_text(encoding="utf-8"))
     labels, audiences, members, patterns = {}, {}, {}, {}
     accessories: set[str] = set()
-    # Groups go first so an equally long match prefers the broader type.
+    collections = taxonomy.get("collections", {})
+    # Collections and groups go first so an equally long match prefers the broader type.
+    for name, spec in collections.items():
+        patterns[name] = _compile(spec["terms"])
     for group, terms in taxonomy["groups"].items():
         patterns[group] = _compile(terms)
     for row in rows:
@@ -159,7 +173,21 @@ def load_vocabulary(conn: sqlite3.Connection) -> CatalogVocabulary:
             audiences[label] = audience
         if group:
             members.setdefault(group, []).append(label)
-        patterns[label] = _compile(json.loads(terms))
+        # The label itself is a term: suggestions and the app name types by label
+        # ("Novelty Men's T-Shirts", "Indoor String Lights"), and a shorter term inside it
+        # would otherwise win or leave a word between the brand and the type.
+        patterns[label] = _compile([*json.loads(terms), re.escape(label)])
+    # A collection spans types across groups ("sports clothing" is shorts, socks and running
+    # shoes), so a broad request maps to one name the model can pick instead of to nothing.
+    stand_ins: dict[str, re.Pattern[str]] = {}
+    for name, spec in collections.items():
+        present = [label for label in spec["members"] if label in labels]
+        if not present:
+            patterns.pop(name, None)
+            continue
+        members[name] = present
+        if spec.get("stands_in_for"):
+            stand_ins[name] = _compile(spec["stands_in_for"])
     patterns[_OUTSIDE] = _compile(taxonomy["unavailable_terms"])
     brand_rows = conn.execute(
         """SELECT DISTINCT p.brand FROM products p JOIN amazon_product_metadata a USING (product_id)
@@ -175,6 +203,7 @@ def load_vocabulary(conn: sqlite3.Connection) -> CatalogVocabulary:
         accessory_labels=frozenset(accessories),
         aspects=_ontology_values("aspect"),
         use_cases=_ontology_values("use_case"),
+        stand_ins=stand_ins,
     )
 
 
@@ -227,12 +256,19 @@ def _explicit_brands(query: str, vocabulary: CatalogVocabulary) -> tuple[list[st
 def _brand_before_type(query: str, product_type: str, vocabulary: CatalogVocabulary) -> list[str]:
     """Catch "Sony headphones"; a brand elsewhere in the text stays a ranking signal."""
     match = vocabulary.patterns[product_type].search(query)
-    prefix = query[:match.start()].rstrip().lower() if match else ""
+    prefix = query[:match.start()].rstrip() if match else ""
     for name in sorted(vocabulary.brands.values(), key=len, reverse=True):
-        lowered = name.lower()
-        if prefix.endswith(lowered) and english_brand_named(lowered, prefix):
+        if prefix.lower().endswith(name.lower()) and _says_brand(name, prefix):
             return [name]
     return []
+
+
+def _says_brand(name: str, text: str) -> bool:
+    """Whether the text names the brand. A two-letter brand ("HP", "LG") would also match
+    ordinary words ("on"), so it counts only in capitals, as the catalog writes it."""
+    if len(name) < 3:
+        return name.isupper() and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text) is not None
+    return english_brand_named(name.lower(), text.lower())
 
 
 def _excluded_attributes(query: str) -> list[str]:
@@ -267,6 +303,7 @@ def parse_rules(query: str, vocabulary: CatalogVocabulary) -> ParsedQuery:
         use_cases=_named_values(query, vocabulary.use_cases),
         compatible_with=_devices_named(query),
         numeric=rule_constraints(query),
+        features=wanted_values(query),
     )
 
 
@@ -300,6 +337,7 @@ def _tool_schema(vocabulary: CatalogVocabulary) -> dict[str, Any]:
                     "compatible_with": {**strings, "description": "Devices the product must work with, as the shopper wrote them."},
                     "needs_clarification": {"type": "boolean"},
                     "search_text": {"type": "string", "description": english.PARSER_SEARCH_TEXT_FIELD},
+                    "withdrawn": {**strings, "description": english.PARSER_WITHDRAWN_FIELD},
                     "numeric_constraints": {
                         "type": "array",
                         "description": "Limits on measured attributes, converted to the attribute's unit. "
@@ -320,7 +358,7 @@ def _tool_schema(vocabulary: CatalogVocabulary) -> dict[str, Any]:
                     "category", "product_type", "brand_include", "brand_exclude", "category_exclude",
                     "product_type_exclude", "max_price", "min_price", "price_target", "excluded_attributes", "soft_terms",
                     "unavailable_terms", "needs_clarification", "aspects", "use_cases", "compatible_with",
-                    "search_text", "numeric_constraints",
+                    "search_text", "numeric_constraints", "withdrawn",
                 ],
                 "additionalProperties": False,
             },
@@ -333,9 +371,7 @@ def _named_brands(values: Any, query: str, vocabulary: CatalogVocabulary) -> lis
     out: list[str] = []
     for value in values or []:
         canonical = vocabulary.canonical_brand(str(value))
-        named = english_brand_named(str(value).lower(), query.lower()) or (
-            canonical is not None and english_brand_named(canonical.lower(), query.lower())
-        )
+        named = _says_brand(str(value), query) or (canonical is not None and _says_brand(canonical, query))
         if canonical and named and canonical not in out:
             out.append(canonical)
     return out
@@ -409,6 +445,20 @@ def _from_model(query: str, args: dict[str, Any], vocabulary: CatalogVocabulary)
         compatible_with=[device for value in args.get("compatible_with") or [] for device in _devices_named(str(value))],
         numeric=[c for c in (stated_constraint(raw, query) for raw in args.get("numeric_constraints") or []) if c],
         search_text=_without_rejections(str(args.get("search_text") or ""), [*excluded_attributes, *brand_exclude]),
+        # Wanted properties are what the model read as wanted, normalized by the listing rules.
+        # The raw message is not scanned: "I don't need it to be waterproof" names waterproof
+        # but does not want it, and only the model can tell. Aspects are wanted qualities too:
+        # the model files "noise cancelling" there as noise_cancellation rather than in soft_terms,
+        # and its search words keep the ones folded into the product ("bluetooth speaker").
+        features=[
+            value for value in wanted_values(" ; ".join(
+                [str(term) for term in args.get("soft_terms") or []]
+                + [str(aspect).replace("_", " ") for aspect in args.get("aspects") or [] if aspect in vocabulary.aspects]
+                + [str(args.get("search_text") or "")]
+            ))
+            if value not in excluded_attributes
+        ],
+        withdrawn=[str(label).strip() for label in args.get("withdrawn") or [] if str(label).strip()],
     )
 
 
@@ -432,6 +482,29 @@ def _audience_gap(parsed: ParsedQuery, vocabulary: CatalogVocabulary) -> ParsedQ
     return replace(parsed, unavailable_terms=[*parsed.unavailable_terms, term])
 
 
+def _accessories_instead(parsed: ParsedQuery, vocabulary: CatalogVocabulary) -> ParsedQuery:
+    """A device the catalog does not sell becomes a search for its accessories.
+
+    "I need an iPhone" finds no phones, but cases, chargers and screen protectors for it are
+    there; an empty answer would hide them. ``instead_of`` keeps the device so the reply says
+    the device itself is not sold.
+    """
+    if parsed.sub_category:
+        return parsed
+    for term in parsed.unavailable_terms:
+        for name, pattern in vocabulary.stand_ins.items():
+            if pattern.search(term):
+                return replace(
+                    parsed,
+                    sub_category=name,
+                    category=None,
+                    unavailable_terms=[other for other in parsed.unavailable_terms if other != term],
+                    instead_of=term,
+                    compatible_with=list(parsed.compatible_with) or _devices_named(term),
+                )
+    return parsed
+
+
 @lru_cache(maxsize=1024)
 def _call_model(query: str, vocabulary_id: int, timeout: float, previous: str = "") -> str:
     vocabulary = _VOCABULARIES[vocabulary_id]
@@ -448,6 +521,34 @@ def _call_model(query: str, vocabulary_id: int, timeout: float, previous: str = 
 
 
 _VOCABULARIES: dict[int, CatalogVocabulary] = {}
+# A parse started early (while the router runs) is waited for, not asked again.
+_IN_FLIGHT = Deduper(max_workers=2, name="catalog-parse")
+
+
+def _model_request(
+    query: str, vocabulary: CatalogVocabulary, timeout: float, base: ParsedQuery | None,
+) -> tuple[str, int, float, str]:
+    """The arguments of the model call for this turn; equal requests share one answer."""
+    _VOCABULARIES[id(vocabulary)] = vocabulary
+    previous = semantic_query(base) if base is not None else ""
+    labels = list(condition_labels(base)) if base is not None else []
+    if labels:
+        # The model can only take back what it is shown, so the carried conditions go along.
+        previous += "\nConditions in force: " + "; ".join(labels)
+    return " ".join(query.split()), id(vocabulary), timeout, previous
+
+
+def prefetch(query: str, vocabulary: CatalogVocabulary, timeout: float = 6.0, base: ParsedQuery | None = None) -> None:
+    """Start the model parse of a turn in the background.
+
+    The router and the parser would otherwise run one after the other. When the search
+    then parses the same text with the same carried search, it waits for this call
+    instead of making its own; any other text just costs one unused call.
+    """
+    if not PROFILE.capabilities.llm_query_parsing or not query.strip():
+        return
+    request = _model_request(query, vocabulary, timeout, base)
+    _IN_FLIGHT.prefetch(request, lambda: _call_model(*request))
 
 
 def understand(
@@ -460,14 +561,13 @@ def understand(
     """
     parsed = None
     if PROFILE.capabilities.llm_query_parsing:
-        _VOCABULARIES[id(vocabulary)] = vocabulary
-        previous = semantic_query(base) if base is not None else ""
+        request = _model_request(query, vocabulary, timeout, base)
         try:
-            arguments = json.loads(_call_model(" ".join(query.split()), id(vocabulary), timeout, previous))
+            arguments = json.loads(_IN_FLIGHT.run(request, lambda: _call_model(*request)))
             parsed = _from_model(query, arguments, vocabulary)
         except Exception as exc:  # noqa: BLE001 - every model failure has the same rule fallback
             logger.warning("Catalog query parsing fell back to rules: %r", exc)
-    return _audience_gap(parsed or parse_rules(query, vocabulary), vocabulary)
+    return _accessories_instead(_audience_gap(parsed or parse_rules(query, vocabulary), vocabulary), vocabulary)
 
 
 def merge_turn(current: ParsedQuery, base: ParsedQuery | None, profile: dict[str, Any]) -> ParsedQuery:
@@ -497,8 +597,38 @@ def merge_turn(current: ParsedQuery, base: ParsedQuery | None, profile: dict[str
         minimum = None
     if current.min_price is not None and current.max_price is None and maximum is not None and maximum < minimum:
         maximum = None
+    # The model names the conditions it read as taken back; phrase matching only stands in when
+    # rules parsed the turn, since no list of phrasings covers "I'm ok with alcohol" and the rest.
+    model_read = current.withdrawn is not None
+    taken_back = _withdrawn_keys(current.withdrawn or [], carried)
+
+    def dropped(key: tuple[str, str], terms: list[str], rejection: bool = False) -> bool:
+        return key in taken_back if model_read else released(query, terms, rejection=rejection)
+
     stated = {(c["attribute"], c["op"]) for c in current.numeric}
-    numeric = [c for c in (carried.numeric if carried else []) if (c["attribute"], c["op"]) not in stated] + current.numeric
+    numeric = [
+        c for c in (carried.numeric if carried else [])
+        if (c["attribute"], c["op"]) not in stated
+        and not _contradicted(c, current.numeric)
+        and not dropped(("numeric", describe(c)), _measure_terms(str(c["attribute"])))
+    ] + current.numeric
+    # "Alcohol is fine" withdraws one rejection; the others stay.
+    kept_exclusions = [
+        term for term in (carried.excluded_attributes if carried else [])
+        if term not in current.excluded_attributes and not dropped(("exclusion", term), [term], rejection=True)
+    ]
+    kept_features = [
+        value for value in (carried.features if carried else [])
+        if not dropped(("feature", value), [value])
+    ]
+    # Model features are what it read as wanted, though its search words may still carry one it
+    # marked as taken back; rule features may name a withdrawal.
+    if model_read:
+        new_features = [v for v in current.features if ("feature", v) not in taken_back]
+    else:
+        new_features = [v for v in current.features if not released(query, [v])]
+    # Naming another device means the shopper switched devices, not that it must fit both.
+    devices = list(current.compatible_with) or list(carried.compatible_with if carried else [])
     included, excluded = list(current.brand_include), list(current.brand_exclude)
     denied = {brand.casefold() for brand in excluded}
     if not included:
@@ -520,15 +650,173 @@ def merge_turn(current: ParsedQuery, base: ParsedQuery | None, profile: dict[str
         needs_clarification=current.needs_clarification and not (
             product_type or category or included or minimum is not None or maximum is not None
         ),
-        excluded_attributes=list(dict.fromkeys((carried.excluded_attributes if carried else []) + current.excluded_attributes)),
+        excluded_attributes=list(dict.fromkeys(kept_exclusions + current.excluded_attributes)),
         aspects=list(dict.fromkeys((carried.aspects if carried else []) + current.aspects)),
         use_cases=list(dict.fromkeys((carried.use_cases if carried else []) + current.use_cases)),
-        compatible_with=list(dict.fromkeys((carried.compatible_with if carried else []) + current.compatible_with)),
+        compatible_with=devices,
+        features=list(dict.fromkeys(kept_features + new_features)),
+        withdrawn=None,  # Applied here; the merged search carries no pending withdrawal.
     )
 
 
+def condition_labels(base: ParsedQuery) -> dict[str, tuple[str, str]]:
+    """Labels the model sees for carried conditions it may take back, each with its merge key."""
+    labels: dict[str, tuple[str, str]] = {}
+    for value in base.features:
+        labels[value.replace("_", " ")] = ("feature", value)
+    for term in base.excluded_attributes:
+        labels[f"no {term}"] = ("exclusion", term)
+    for constraint in base.numeric:
+        labels[describe(constraint)] = ("numeric", describe(constraint))
+    return labels
+
+
+def _withdrawn_keys(withdrawn: list[str], carried: ParsedQuery | None) -> set[tuple[str, str]]:
+    """Merge keys for the labels the model returned; a label naming nothing carried is ignored."""
+    if not withdrawn or carried is None:
+        return set()
+    by_label = {label.casefold(): key for label, key in condition_labels(carried).items()}
+    # "alcohol" for "no alcohol" and "noise_cancelling" for "noise cancelling" mean the same condition.
+    by_label.update({key[1].casefold(): key for key in by_label.values()})
+    return {by_label[label.casefold()] for label in withdrawn if label.casefold() in by_label}
+
+
+def _contradicted(earlier: dict[str, Any], stated: list[dict[str, Any]]) -> bool:
+    """A new opposite limit that leaves no overlap replaces the earlier one (">= 20h", then "<= 10h")."""
+    for new in stated:
+        if new["attribute"] != earlier["attribute"] or new["op"] == earlier["op"]:
+            continue
+        low, high = (earlier["value"], new["value"]) if earlier["op"] == ">=" else (new["value"], earlier["value"])
+        if float(low) > float(high):
+            return True
+    return False
+
+
+def _measure_terms(attribute: str) -> list[str]:
+    """Words a shopper uses for a measured attribute: "battery", "battery life", "playtime"."""
+    spec = numeric_attributes().get(attribute)
+    words = [attribute.split("_")[0]]
+    if spec is not None:
+        words += [part.strip() for part in spec.label.split(" or ") if part.strip()]
+    return list(dict.fromkeys(words))
+
+
+# Accepting something once rejected ("alcohol is fine") versus dropping something once
+# required ("doesn't need to be waterproof"). "I don't need fragrance" rejects, so the
+# need-phrases never release a rejection.
+_ACCEPTS = (
+    r"\b{t}\b[^.,;!?]{{0,24}}?\b(?:is|are|'s|would be)?\s*(?:fine|ok|okay|alright|acceptable)\b",
+    r"\b(?:don'?t|do not|doesn'?t|does not)\s+(?:mind|care about)\s+(?:the\s+|any\s+)?{t}\b",
+    r"\b{t}\b[^.,;!?]{{0,24}}?\b(?:doesn'?t|does not|won'?t|don'?t|do not)\s+matter\b",
+)
+_DROPS = (
+    r"\b{t}\b[^.,;!?]{{0,24}}?\b(?:doesn'?t|does not|won'?t|don'?t|do not)\s+matter\b",
+    r"\b(?:don'?t|do not|doesn'?t|does not)\s+(?:need|have)\s+to\s+(?:be|have)\s+(?:a\s+|an\s+)?{t}\b",
+    r"\b(?:don'?t|do not|doesn'?t|does not)\s+(?:need|care about)\s+(?:a\s+|an\s+|the\s+|any\s+)?{t}\b",
+    r"\b(?:forget|drop|ignore|never mind|skip)\s+(?:about\s+)?(?:the\s+)?{t}\b",
+    r"\b{t}\b[^.,;!?]{{0,24}}?(?:\bnot|n't)\s+(?:needed|required|necessary|a must)\b",
+    r"\bany\s+{t}\b[^.,;!?]{{0,12}}?\b(?:works|will do|is fine|is ok(?:ay)?)\b",
+)
+
+
+# Words that show a message is about a whole group of conditions. The router sometimes lists
+# every group for a message about one ("battery life doesn't matter" must not clear the budget).
+_GLOBAL_CLEAR = re.compile(
+    r"\b(?:all|every|any)\b[^.,;]{0,30}\b(?:conditions?|filters?|requirements?|restrictions?|limits?|criteria)\b"
+    r"|\bstart (?:over|again|fresh)\b|\breset\b",
+    re.I,
+)
+_GROUP_CUES = {
+    "budget": r"\$|\b(?:budget|prices?|priced|costs?|spend|money|expensive|cheap\w*|afford\w*)\b",
+    "brand": r"\b(?:brands?|makes?|makers?|manufacturers?|labels?)\b",
+    "measurements": r"\b(?:limits?|specs?|specifications?|measurements?|sizes?|numbers?)\b",
+    "exclusions": r"\b(?:restrictions?|ingredients?|exclusions?|allerg\w+)\b",
+    "device": r"\b(?:phones?|devices?|models?|compatib\w+|fits?)\b",
+    "features": r"\b(?:features?|extras?)\b",
+}
+
+
+def _group_items(base: ParsedQuery) -> dict[str, list[list[str]]]:
+    """For each clearable group, the words that name each condition carried in it."""
+    return {
+        "budget": [],
+        "brand": [[brand] for brand in [*base.brand_include, *base.brand_exclude]],
+        "measurements": [_measure_terms(str(c["attribute"])) for c in base.numeric],
+        "exclusions": [[term] for term in base.excluded_attributes],
+        "device": [[device.split("_")[0]] for device in base.compatible_with],
+        "features": [[value] for value in base.features],
+    }
+
+
+def _mentions(query: str, terms: list[str]) -> bool:
+    return any(
+        re.search(r"\b" + r"[- ]?".join(map(re.escape, re.split(r"[_\s]+", term))) + r"\w*", query, re.I)
+        for term in terms if term
+    )
+
+
+def narrow_clears(query: str, base: ParsedQuery | None, clear: list[str] | tuple[str, ...]) -> list[str]:
+    """Keep a group clear only when the message is about that whole group.
+
+    The router may list groups the message never touches, and may read "latex is fine" as
+    clearing every exclusion. A group stays when the message names it ("any brand", "forget
+    the limits") or everything ("drop all the filters"); when it withdraws only some named
+    conditions of a group, the merge releases those alone and the group stays untouched.
+    """
+    text = query or ""
+    everything = _GLOBAL_CLEAR.search(text) is not None
+    items = _group_items(base) if base is not None else {}
+    kept = []
+    for group in clear:
+        carried = items.get(group, [])
+        named = [terms for terms in carried if _mentions(text, terms)]
+        about_group = everything or re.search(_GROUP_CUES.get(group, r"(?!)"), text, re.I) is not None
+        if not about_group and not named:
+            continue  # The message does not touch this group at all.
+        if named and len(named) < len(carried) and not about_group:
+            continue  # Only some named conditions: released one by one in the merge.
+        kept.append(group)
+    return kept
+
+
+def names_carried_condition(query: str, base: ParsedQuery | None) -> bool:
+    """Whether the message names a condition this search carries ("I'm ok with alcohol now").
+
+    Such a message may take the condition back, and only the shopper's own words show that:
+    a rewrite could restate the condition. Whether it is taken back is the parser's call.
+    """
+    if base is None:
+        return False
+    return (
+        any(_mentions(query, [term]) for term in base.excluded_attributes)
+        or any(_mentions(query, [value]) for value in base.features)
+        or any(_mentions(query, _measure_terms(str(c["attribute"]))) for c in base.numeric)
+    )
+
+
+def released(query: str, terms: list[str], rejection: bool = False) -> bool:
+    """Whether the shopper withdraws a condition named by any of ``terms``.
+
+    ``rejection`` is true for something the shopper ruled out ("alcohol is fine" takes it back);
+    otherwise the condition was a requirement ("battery doesn't matter" drops it).
+    """
+    text = query or ""
+    forms = _ACCEPTS if rejection else _DROPS
+    for term in terms:
+        words = [re.escape(word) for word in re.split(r"[_\s]+", str(term).strip()) if word]
+        if not words:
+            continue
+        # "noise_cancelling" also reads "noise-cancelling", "noise canceling"; "alcohol-free" is a rejection.
+        pattern = r"[- ]?".join(words[:-1] + [words[-1][:6] + r"\w*"]) + r"(?![- ]free)"
+        if any(re.search(form.format(t=pattern), text, re.I) for form in forms):
+            return True
+    return False
+
+
 _PRICE_PHRASES = (_RANGE, _DASH_RANGE, _MAX, _MIN, _AROUND, _BARE_PRICE)
-_NEGATED_PHRASE = re.compile(r"\b(?:no|not|without|exclude|excluding|avoid|except|instead of|don'?t want)\b[^,.;]*", re.I)
+_NEGATED_PHRASE = re.compile(
+    r"\b(?:no|not|without|exclude|excluding|avoid|except|instead of|don'?t want|(?:do|does)(?:n'?t| not) need)\b[^,.;]*", re.I,
+)
 
 
 def _wanted_words(text: str) -> list[str]:
