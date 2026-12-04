@@ -66,8 +66,9 @@ def test_warm_runs_every_term_and_survives_a_failure():
                 raise RuntimeError("model down")
             yield {"type": "done"}
 
-    result = hot_queries.warm(Agent(), ["coffee mugs", "broken", "Throw Blankets"])
-    assert [q for q, _ in asked] == ["coffee mugs", "broken", "Throw Blankets"]
+    terms = ["coffee mugs", "broken", "Throw Blankets"]
+    result = hot_queries.warm(Agent(), terms)
+    assert [q for q, _ in asked] == terms * 2  # the second pass redoes anything the first got wrong
     assert all(ttl == hot_queries._ttl_seconds() for _, ttl in asked)
     assert result["failed"] == ["broken"] and result["terms"] == 3
 

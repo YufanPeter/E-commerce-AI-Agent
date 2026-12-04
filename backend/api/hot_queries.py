@@ -107,8 +107,13 @@ def daily_pool(day: date | None = None) -> list[str]:
     return list(_pool_cached(day.isoformat(), _pool_size(), str(PROFILE.db_path)))
 
 
-def warm(agent: Any, terms: list[str]) -> dict[str, Any]:
-    """Run each term's first turn so every cache on its path holds the answer for a long time."""
+def warm(agent: Any, terms: list[str], passes: int = 2) -> dict[str, Any]:
+    """Run each term's first turn so every cache on its path holds the answer for a long time.
+
+    A second pass runs every term again. A term whose first pass went well is answered from
+    the caches and costs nothing; one whose rerank or model call failed the first time cached
+    a reply that would not match what the next shopper gets, and is answered properly now.
+    """
     from agent.session import AgentSession
     from llm.cache import entry_ttl
     from search.catalog_search import without_rerank_budget
@@ -117,13 +122,15 @@ def warm(agent: Any, terms: list[str]) -> dict[str, Any]:
     failed: list[str] = []
     # Nobody waits on a warm turn, so it keeps the reranked order a later shopper will get.
     with entry_ttl(_ttl_seconds()), without_rerank_budget():
-        for term in terms:
-            try:
-                for _ in agent.handle_turn_stream(term, AgentSession()):
-                    pass
-            except Exception as exc:  # noqa: BLE001 - one failed term must not stop the rest
-                logger.warning("Warming popular search %r failed: %r", term, exc)
-                failed.append(term)
+        for _ in range(max(1, passes)):
+            failed = []
+            for term in terms:
+                try:
+                    for _ in agent.handle_turn_stream(term, AgentSession()):
+                        pass
+                except Exception as exc:  # noqa: BLE001 - one failed term must not stop the rest
+                    logger.warning("Warming popular search %r failed: %r", term, exc)
+                    failed.append(term)
     return {"terms": len(terms), "failed": failed, "seconds": round(time.perf_counter() - started, 1)}
 
 
