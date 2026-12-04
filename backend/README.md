@@ -48,6 +48,8 @@ pip install -r backend/requirements.txt
 
 ## SQLite Product Store
 
+The demo database (`backend/storage/ecommerce_agent.sqlite3`, or `CARTPILOT_DEMO_DB`) also keeps sessions, carts and memory. The test suite copies it to a temporary directory and points `CARTPILOT_DEMO_DB` at the copy, so running tests never writes to it.
+
 Build or rebuild the local SQLite product store after product data changes:
 
 ```bash
