@@ -107,7 +107,8 @@ def _amazon_profile() -> CatalogProfile:
             llm_target_resolution=False,
             image_similarity=False,
             vector_evidence=False,
-            query_prefetch=False,
+            # The catalog parse of a first search starts while the router runs.
+            query_prefetch=llm,
             inferred_memory=True,
             llm_memory=llm,
             reference_prices=False,

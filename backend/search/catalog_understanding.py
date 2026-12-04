@@ -19,6 +19,7 @@ from typing import Any
 
 from catalog_config import AMAZON_CATEGORIES, PROFILE
 from i18n import en as english
+from llm.cache import Deduper
 from llm.client import get_client, get_model_id
 from search.llm_parser import _extract_tool_arguments, _coerce_float
 from search.query_understanding import ParsedQuery
@@ -520,6 +521,34 @@ def _call_model(query: str, vocabulary_id: int, timeout: float, previous: str = 
 
 
 _VOCABULARIES: dict[int, CatalogVocabulary] = {}
+# A parse started early (while the router runs) is waited for, not asked again.
+_IN_FLIGHT = Deduper(max_workers=2, name="catalog-parse")
+
+
+def _model_request(
+    query: str, vocabulary: CatalogVocabulary, timeout: float, base: ParsedQuery | None,
+) -> tuple[str, int, float, str]:
+    """The arguments of the model call for this turn; equal requests share one answer."""
+    _VOCABULARIES[id(vocabulary)] = vocabulary
+    previous = semantic_query(base) if base is not None else ""
+    labels = list(condition_labels(base)) if base is not None else []
+    if labels:
+        # The model can only take back what it is shown, so the carried conditions go along.
+        previous += "\nConditions in force: " + "; ".join(labels)
+    return " ".join(query.split()), id(vocabulary), timeout, previous
+
+
+def prefetch(query: str, vocabulary: CatalogVocabulary, timeout: float = 6.0, base: ParsedQuery | None = None) -> None:
+    """Start the model parse of a turn in the background.
+
+    The router and the parser would otherwise run one after the other. When the search
+    then parses the same text with the same carried search, it waits for this call
+    instead of making its own; any other text just costs one unused call.
+    """
+    if not PROFILE.capabilities.llm_query_parsing or not query.strip():
+        return
+    request = _model_request(query, vocabulary, timeout, base)
+    _IN_FLIGHT.prefetch(request, lambda: _call_model(*request))
 
 
 def understand(
@@ -532,14 +561,9 @@ def understand(
     """
     parsed = None
     if PROFILE.capabilities.llm_query_parsing:
-        _VOCABULARIES[id(vocabulary)] = vocabulary
-        previous = semantic_query(base) if base is not None else ""
-        labels = list(condition_labels(base)) if base is not None else []
-        if labels:
-            # The model can only take back what it is shown, so the carried conditions go along.
-            previous += "\nConditions in force: " + "; ".join(labels)
+        request = _model_request(query, vocabulary, timeout, base)
         try:
-            arguments = json.loads(_call_model(" ".join(query.split()), id(vocabulary), timeout, previous))
+            arguments = json.loads(_IN_FLIGHT.run(request, lambda: _call_model(*request)))
             parsed = _from_model(query, arguments, vocabulary)
         except Exception as exc:  # noqa: BLE001 - every model failure has the same rule fallback
             logger.warning("Catalog query parsing fell back to rules: %r", exc)

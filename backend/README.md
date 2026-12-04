@@ -139,3 +139,10 @@ warm query in same process: ~0.01s
 ```
 
 User-facing APIs should therefore reuse a long-running `ChromaRetriever` instead of spawning `python -m rag.query_chroma` per request.
+
+### English turn latency
+
+`python -m eval.latency_en` times first turns through the streamed path. A cold first search makes four remote calls in a row: router, catalog parse, query embedding and rerank, then the composer streams. Two settings shape it:
+
+- A conversation's first catalog search parses the shopper's own words. That parse starts as soon as the turn does, in parallel with the router (`query_prefetch`), so the search finds it ready instead of waiting for a second call.
+- `RERANK_BUDGET_MS` (default 2500, 0 to disable) caps how long a search waits for rerank scores. Past it the fused order stands, and a late answer still fills the rerank cache. The retrieval eval disables the cap.

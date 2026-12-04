@@ -202,7 +202,7 @@ class Agent:
         session.add_user(query)
 
         if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query)
+            self._prefetch_search_understanding(query, session)
         decision = self._safe_route(query, session, trace)
         tool_result = _acknowledge_memory(self._safe_run_tool(decision, session, trace, raw_query=query), decision, session)
 
@@ -276,7 +276,7 @@ class Agent:
         # ① 路由（同时后台预取 query 解析 / 多需求拆解，和 router 并行）
         yield {"type": "status", "data": {"phase": "routing", "message": t("status.thinking")}}
         if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query)
+            self._prefetch_search_understanding(query, session)
         decision = self._safe_route(query, session, trace)
         yield {"type": "meta", "data": {
             "decision": decision.to_dict(),
@@ -480,12 +480,22 @@ class Agent:
         return narrative
 
     @staticmethod
-    def _prefetch_search_understanding(query: str) -> None:
+    def _prefetch_search_understanding(query: str, session: AgentSession | None = None) -> None:
         """在 router LLM 还在跑时，并行预取检索链路里的两次 LLM 调用。
 
         首轮 / refine 的 rewritten_query 大多等于原句，预取结果直接命中缓存，
         把"router → 解析 → 拆解"三段串行压成一段。猜错时只多花一次调用，不加延迟。"""
         try:
+            if PROFILE.search_backend == "catalog":
+                # Only a conversation's first search parses the message with no carried search,
+                # which is the request the search tool will make; later turns would miss.
+                if session is not None and session.recall_parsed():
+                    return
+                from search import catalog_understanding
+                from search.search_service import get_search_service
+
+                catalog_understanding.prefetch(query, get_search_service().vocabulary)
+                return
             from search.query_decomposer import prefetch_decompose
             from search.query_understanding import prefetch_understand
 
@@ -733,7 +743,8 @@ class Agent:
             # a rewritten product name could otherwise change the referenced item.
             slots = self._slots_for(decision, raw_query, session)
             # A rewrite can restore the very condition the shopper just withdrew.
-            uses_raw = decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
+            uses_raw = (decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
+                        or _first_catalog_search(decision, session, slots))
             tool_query = raw_query if uses_raw else decision.rewritten_query
             more_label = parse_more_request(raw_query)
             if decision.tool == "refine" and more_label is not None and session.recall_parsed():
@@ -1019,6 +1030,17 @@ def _prefetch_image_embedding(image: str) -> Any | None:
     except Exception as exc:  # noqa: BLE001
         logger.debug("image embedding prefetch skipped: %r", exc)
         return None
+
+
+def _first_catalog_search(decision: IntentDecision, session: AgentSession, slots: dict[str, Any]) -> bool:
+    """A conversation's first catalog search reads the shopper's own words.
+
+    There is no earlier search for the router's rewrite to add, and the parse started while
+    the router ran was of those words; a rewrite that only drops "help me pick" would make
+    the search parse again.
+    """
+    return (PROFILE.search_backend == "catalog" and decision.tool == "recommend"
+            and not slots.get("history_search") and not session.recall_parsed())
 
 
 def _should_prefetch(query: str, session: AgentSession) -> bool:

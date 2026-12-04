@@ -6,13 +6,15 @@ candidates, so a stale or fuzzy index can never surface a product that fails a f
 
 from __future__ import annotations
 
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from contextlib import closing, contextmanager
+import contextvars
 from dataclasses import replace
 import logging
 import math
 import os
 import re
-from typing import Any
+from typing import Any, Iterator
 
 from catalog_config import AMAZON_INDEX_DIR, AMAZON_PRODUCT_COLLECTION, AMAZON_REVIEW_COLLECTION
 from graph.graph_store import GraphHit, GraphQuery, GraphStore, open_graph_store
@@ -103,6 +105,37 @@ def _review_body(chunk: RetrievedChunk) -> str:
 
 def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9']+", (text or "").casefold()) if w not in english.NAME_STOPWORDS and len(w) > 2}
+
+
+_RERANK_WORKERS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="rerank")
+_NO_RERANK_BUDGET: contextvars.ContextVar[bool] = contextvars.ContextVar("no_rerank_budget", default=False)
+
+
+@contextmanager
+def without_rerank_budget() -> Iterator[None]:
+    """Searches inside wait for the rerank scores however long they take.
+
+    Warming the popular searches uses it: nobody is waiting, and a reply cached from the
+    fused order would never match the reranked results a later shopper gets.
+    """
+    token = _NO_RERANK_BUDGET.set(True)
+    try:
+        yield
+    finally:
+        _NO_RERANK_BUDGET.reset(token)
+
+
+def _rerank_budget_s() -> float | None:
+    """Longest a search waits for rerank scores (``RERANK_BUDGET_MS``, default 2500; 0 waits
+    as long as the client's own timeout). Past it the fused order stands; a late answer
+    still fills the reranker's cache for the next identical search."""
+    if _NO_RERANK_BUDGET.get():
+        return None
+    try:
+        budget = float(os.getenv("RERANK_BUDGET_MS", "2500"))
+    except ValueError:
+        budget = 2500.0
+    return budget / 1000 if budget > 0 else None
 
 
 def _env_review_recall() -> bool:
@@ -473,7 +506,18 @@ class CatalogSearchService:
         try:
             if self._reranker is None:
                 self._reranker = get_reranker()
-            return {item.chunk.chunk_id: item.rerank_score for item in self._reranker.rerank(text, documents)}
+            budget = _rerank_budget_s()
+            if budget is None:
+                scored = self._reranker.rerank(text, documents)
+            else:
+                # The worker runs in this context, so scores cached while warming keep their lifetime.
+                scored = _RERANK_WORKERS.submit(
+                    contextvars.copy_context().run, self._reranker.rerank, text, documents,
+                ).result(timeout=budget)
+            return {item.chunk.chunk_id: item.rerank_score for item in scored}
+        except FutureTimeout:
+            logger.warning("Rerank took over %.1f s, keeping fused order", budget)
+            return {}
         except Exception as exc:  # noqa: BLE001 - reranking only refines the fused order
             logger.warning("Rerank failed, keeping fused order: %r", exc)
             return {}
