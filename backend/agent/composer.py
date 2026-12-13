@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import logging
 from collections.abc import Iterator
 from typing import Any
@@ -321,6 +322,14 @@ def _build_messages(tool_result: ToolResult) -> list[dict[str, str]]:
     else:
         prompts, examples = (PRODUCT_DETAIL_SYSTEM_PROMPT, COMPARE_SYSTEM_PROMPT, SYSTEM_PROMPT), _FEW_SHOT
     system_prompt = prompts[0] if plain else prompts[1] if is_compare else prompts[2]
+    if is_compare and tool_result.payload.get("pick_for_use_case"):
+        system_prompt += (
+            "\nFor this request, lead the advice with ONE pick for the stated use case, "
+            "citing a specific row. This is not an overall ranking. If the requested evidence "
+            "is missing, say so and do not invent a winner."
+            if PROFILE.locale == "en" else
+            "\n第一条建议要针对用户的具体用途选出一款，并引用表中证据。关键数据缺失时明确说明，不要强行推荐。"
+        )
     few_shot = [] if plain or is_compare else examples
     return [
         {"role": "system", "content": system_prompt},
@@ -644,9 +653,34 @@ def _writes_from_template() -> bool:
     return PROFILE.locale == "en" and not PROFILE.capabilities.llm_copy
 
 
+def comparison_fallback(tool_result: ToolResult) -> dict[str, Any]:
+    """Only make a deterministic pick for an explicit price objective."""
+    from catalog_config import PROFILE
+    en = PROFILE.locale == "en"
+    payload = tool_result.payload
+    products = payload["comparison"]["products"]
+    response = {
+        "opening": "Here are the catalog facts side by side." if en else "以下是商品资料对比。",
+        "items": [], "followup": [],
+    }
+    if re.search(r"\b(?:cheapest|lowest.price|least expensive)\b|最便宜|价格最低|最低价", payload["query"], re.I):
+        price = min(p["price"] for p in products)
+        names = " / ".join(p["title"] for p in products if p["price"] == price)
+        response["picks"] = [f"Lowest listed price: {names} (${price:.2f})." if en
+                             else f"当前对比中价格最低的是{names}（{price:.2f} 元）。"]
+    else:
+        response["summary"] = ("I couldn't verify a best fit for your use case." if en
+                               else "暂时无法确认哪款最符合你的用途。")
+    if en:
+        response["summary"] = (response.get("summary", "") + " Prices and stock are simulated.").strip()
+    return response
+
+
 def _fallback_structured(tool_result: ToolResult) -> dict[str, Any]:
     from catalog_config import PROFILE
 
+    if tool_result.payload.get("pick_for_use_case"):
+        return comparison_fallback(tool_result)
     if PROFILE.locale == "en":
         from agent.amazon import reply
 
@@ -687,6 +721,8 @@ def _fallback_structured(tool_result: ToolResult) -> dict[str, Any]:
 def _fallback_json_response(tool_result: ToolResult) -> str:
     from catalog_config import PROFILE
 
+    if tool_result.payload.get("pick_for_use_case"):
+        return json.dumps(comparison_fallback(tool_result), ensure_ascii=False)
     if PROFILE.locale == "en":
         from agent.amazon import reply
 
@@ -711,7 +747,8 @@ _NARRATIVE_CACHE: TTLCache[dict[str, Any]] = TTLCache(maxsize=256)
 def _cache_key(tool_result: ToolResult) -> str:
     trimmed = _trim_payload_for_llm(tool_result.payload)
     raw = json.dumps(
-        {"tool": tool_result.tool_name, "hint": tool_result.composer_hint, "payload": trimmed},
+        {"tool": tool_result.tool_name, "hint": tool_result.composer_hint, "payload": trimmed,
+         "pick": tool_result.payload.get("pick_for_use_case", False)},
         ensure_ascii=False, sort_keys=True,
     )
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()

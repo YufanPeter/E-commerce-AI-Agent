@@ -94,6 +94,20 @@ with patch("socket.socket.connect", side_effect=AssertionError("unexpected outbo
         session = result["session_id"]
         assert result["decision"]["tool"] == tool and not result["trace"].get("tool_error"), result
         return result
+    compound = "Find three smartwatches under $80, compare prices and recommend the cheapest."
+    multi = turn(compound, "compare")
+    table = multi["tool_result"]["payload"]["comparison"]
+    ids = [p["product_id"] for p in table["products"]]
+    assert len(set(ids)) == 3 and max(p["price"] for p in table["products"]) < 80
+    assert multi["trace"]["runtime"]["product_ids"] == ids
+    cheapest = min(table["products"], key=lambda p: p["price"])
+    assert cheapest["title"] in json.loads(multi["narrative"])["picks"][0]
+    followup = turn("Show reviews for the second one", "product_detail")
+    assert followup["tool_result"]["payload"]["product"]["product_id"] == ids[1]
+    session = None
+    body = c.post("/chat/stream", json={"query": compound}).raise_for_status().text
+    assert body.count("event: tool_result") == 1 and "event: done" in body
+    assert all(pid in body for pid in ids)
     first = turn("Find smartwatches under $80, no watch bands", "recommend")
     assert len(first["tool_result"]["payload"]["products"]) == 3
     narrowed = turn("Under $50", "refine")

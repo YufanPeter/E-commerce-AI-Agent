@@ -43,7 +43,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from agent.composer import AnswerComposer
+from agent.composer import AnswerComposer, comparison_fallback
+from runtime.engine import TaskState, execute, finish_composition
+from runtime.planner import plan_shopping
 from agent.execution import ToolPlan, draft_session
 from agent.turn_state import (
     _align_view_with_narrative, _capture_interrupt, _INTERRUPTED_EMPTY_NOTE, _INTERRUPTED_TEXT_SUFFIX,
@@ -231,6 +233,7 @@ class Agent:
         trace["timings"]["composer_ms"] = int((time.perf_counter() - t2) * 1000)
         logger.info("composer done in %dms", trace["timings"]["composer_ms"])
 
+        finish_composition(trace, narrative)
         session.add_assistant(narrative)
         _align_view_with_narrative(session, narrative)
 
@@ -292,6 +295,7 @@ class Agent:
         narrative = yield from self._stream_composer(tool_result, session, trace)
         trace["timings"]["composer_ms"] = int((time.perf_counter() - t2) * 1000)
 
+        finish_composition(trace, narrative)
         session.add_assistant(narrative)
 
         yield {"type": "done", "data": {
@@ -624,6 +628,16 @@ class Agent:
         self, query: str, session: AgentSession, trace: dict[str, Any], *, prefetch: bool = False,
     ) -> ToolPlan:
         draft = draft_session(session)
+        shopping = plan_shopping(query) if not draft.task.pending else None
+        if shopping:
+            decision = IntentDecision("compare", shopping.search, "high", "search then compare")
+            trace["timings"]["router_ms"] = 0
+            trace["decision"] = decision.to_dict()
+            trace["mode"] = "multi_step"
+            trace["plan"] = {"count": shopping.count, "max_price": shopping.maximum,
+                             "steps": ["search", "details", "compare", "validate",
+                                       "recommend" if shopping.pick else "summarize"]}
+            return ToolPlan(decision, draft, session.task.active_view.version, shopping)
         if prefetch and _should_prefetch(query, draft):
             self._prefetch_search_understanding(query, draft)
         decision = self._safe_route(query, draft, trace)
@@ -749,19 +763,34 @@ class Agent:
         draft = plan.draft
         t1 = time.perf_counter()
         try:
-            # Tools that resolve ordinals or demonstratives must receive the raw query;
-            # a rewritten product name could otherwise change the referenced item.
-            slots = self._slots_for(decision, raw_query, draft)
-            # A rewrite can restore the very condition the shopper just withdrew.
-            uses_raw = (decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
-                        or _first_catalog_search(decision, session, slots))
-            tool_query = raw_query if uses_raw else decision.rewritten_query
-            more_label = parse_more_request(raw_query)
-            if decision.tool == "refine" and more_label is not None and session.recall_parsed():
-                slots["more_label"] = more_label
-            tool_result = self._tools[decision.tool].run(tool_query, draft, slots=slots)
-            plan.publish(session, tool_result)
+            if plan.shopping:
+                state = TaskState()
+                try:
+                    tool_result = execute(plan.shopping, raw_query, draft, self._tools["recommend"],
+                                          self._tools["compare"], state)
+                    if state.status == "validated":
+                        plan.publish(session, tool_result)
+                except Exception:
+                    state.status = "failed"
+                    raise
+                finally:
+                    trace["runtime"] = vars(state)
+            else:
+                # Tools that resolve ordinals or demonstratives must receive the raw query;
+                # a rewritten product name could otherwise change the referenced item.
+                slots = self._slots_for(decision, raw_query, draft)
+                # A rewrite can restore the very condition the shopper just withdrew.
+                uses_raw = (decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
+                            or _first_catalog_search(decision, session, slots))
+                tool_query = raw_query if uses_raw else decision.rewritten_query
+                more_label = parse_more_request(raw_query)
+                if decision.tool == "refine" and more_label is not None and session.recall_parsed():
+                    slots["more_label"] = more_label
+                tool_result = self._tools[decision.tool].run(tool_query, draft, slots=slots)
+                plan.publish(session, tool_result)
             trace["execution"] = "failed" if tool_result.payload.get("error") else "completed"
+            if plan.shopping and tool_result.tool_name == "clarify":
+                trace["execution"] = "needs_input"
         except IdempotencyConflict:
             raise
         except Exception as exc:  # noqa: BLE001
@@ -797,6 +826,8 @@ class Agent:
 
     @staticmethod
     def _fallback_narrative(tool_result: ToolResult) -> str:
+        if tool_result.payload.get("pick_for_use_case"):
+            return json.dumps(comparison_fallback(tool_result), ensure_ascii=False)
         if is_english():
             from agent.amazon import reply
 

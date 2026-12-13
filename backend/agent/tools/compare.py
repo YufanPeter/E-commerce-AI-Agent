@@ -95,14 +95,22 @@ class CompareTool:
         # Clear resolved pending state so it does not capture the next turn.
         session.task.end_pending("compare_pick")
 
+        details = self.load_details(product_ids)
+        if len(details) < 2:
+            return self._plain(t("compare.incomplete"))
+
+        return self.compare_details(query, session, slots, details)
+
+    def load_details(self, product_ids: list[str]) -> list[Any]:
         details = []
         for pid in product_ids:
             detail = self._store.get_product_detail(pid)
             if detail is not None:
                 details.append(detail)
-        if len(details) < 2:
-            return self._plain(t("compare.incomplete"))
+        return details
 
+    def compare_details(self, query: str, session: AgentSession, slots: dict[str, Any],
+                        details: list[Any]) -> ToolResult:
         focus = slots.get("focus") or query
         budget_max, budget_min = _budget_from_session(session)
         try:

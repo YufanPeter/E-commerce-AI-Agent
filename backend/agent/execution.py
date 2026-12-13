@@ -10,6 +10,7 @@ from agent.intent_router import IntentDecision
 from agent.session import AgentSession
 from agent.tools.base import ToolResult
 from i18n import t
+from runtime.planner import ShoppingPlan
 
 
 def draft_session(session: AgentSession) -> AgentSession:
@@ -27,6 +28,7 @@ class ToolPlan:
     decision: IntentDecision
     draft: AgentSession
     version: int
+    shopping: ShoppingPlan | None = None
 
     def validate(self, session: AgentSession) -> ToolResult | None:
         args = self.decision.args or {}
