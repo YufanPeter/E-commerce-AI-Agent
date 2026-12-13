@@ -11,6 +11,7 @@ from agent.session import AgentSession
 from agent.tools.base import ToolResult
 from i18n import t
 from runtime.planner import ShoppingPlan
+from runtime.contracts import Plan
 
 
 def draft_session(session: AgentSession) -> AgentSession:
@@ -29,6 +30,9 @@ class ToolPlan:
     draft: AgentSession
     version: int
     shopping: ShoppingPlan | None = None
+
+    runtime_plan: Plan | None = None
+    planning_error: str | None = None
 
     def validate(self, session: AgentSession) -> ToolResult | None:
         args = self.decision.args or {}

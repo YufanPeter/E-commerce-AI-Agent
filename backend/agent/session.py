@@ -182,6 +182,8 @@ class AgentSession:
     revision: int = 0
     request_key: str | None = None
     # Bound only during API execution. Never persisted or passed to the model.
+    journal: Any = field(default=None, repr=False, compare=False)
+    is_cancelled: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
     protect_write: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

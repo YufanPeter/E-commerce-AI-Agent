@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import json
 import logging
+from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from agent.session import AgentSession
 from llm.cache import TTLCache
@@ -65,10 +66,12 @@ class IntentDecision:
     # English only: what the tool acts on (positions, cart action, quantity, ...), checked
     # by ``english_args``. ``None`` means the tool reads the message itself.
     args: dict[str, Any] | None = None
+    execution_mode: Literal["single", "plan"] = "single"
 
     def to_dict(self) -> dict[str, Any]:
         data = {
             "tool": self.tool,
+            "execution_mode": self.execution_mode,
             "rewritten_query": self.rewritten_query,
             "confidence": self.confidence,
             "reasoning": self.reasoning,
@@ -150,7 +153,25 @@ SYSTEM_PROMPT = """你是电商导购 Agent 的路由器，唯一职责是把用
 """
 
 
+MODE_PROMPT = """
+Set execution_mode=plan for new read-only search plus comparison, evidence-based
+recommendations (including best value or a use case like commuting), or multi-category bundles with shared constraints (tool recommend).
+"Compare two products under a budget and recommend one" requires recommend + plan
+when new candidates must be found. Never use single compare without visible products.
+Use single for normal searches, comparisons of already displayed items, follow-ups,
+pending answers and all transactions. If asked to search and buy an unspecified
+choice in the same turn, clarify first. Never commit a transaction based on a plan.
+"""
+
 def _tool_schema() -> dict[str, Any]:
+    schema = deepcopy(_base_schema())
+    params = schema["function"]["parameters"]
+    params["properties"]["execution_mode"] = {"type": "string", "enum": ["single", "plan"]}
+    params["required"].append("execution_mode")
+    return schema
+
+
+def _base_schema() -> dict[str, Any]:
     """The routing function with field descriptions in the catalog's language."""
     if not is_english():
         return _TOOL_SCHEMA
@@ -229,7 +250,7 @@ def route(query: str, session: AgentSession, timeout: float = 6.0) -> IntentDeci
     # A first turn is keyed on everything the router reads, so a shopper with earlier
     # products (which the router sees) still hits when they open a chat the same way.
     first_turn = not session.history_for_router()
-    cache_key = _build_user_content(" ".join((query or "").split()), session) if first_turn else None
+    cache_key = "v2:" + _build_user_content(" ".join((query or "").split()), session) if first_turn else None
     if cache_key:
         cached = _FIRST_TURN_CACHE.get(cache_key)
         if cached is not None:
@@ -254,7 +275,7 @@ def _route_uncached(query: str, session: AgentSession, timeout: float) -> Intent
         response = client.chat.completions.create(
             model=get_model_id(role="fast"),
             messages=[
-                {"role": "system", "content": english.ROUTER_SYSTEM if is_english() else SYSTEM_PROMPT},
+                {"role": "system", "content": (english.ROUTER_SYSTEM if is_english() else SYSTEM_PROMPT) + MODE_PROMPT},
                 {"role": "user", "content": user_content},
             ],
             tools=[_tool_schema()],
@@ -294,6 +315,7 @@ def _route_uncached(query: str, session: AgentSession, timeout: float) -> Intent
         confidence=str(args.get("confidence", "medium")),
         reasoning=str(args.get("reasoning", "")),
         args=english_args(args) if is_english() else None,
+        execution_mode="plan" if args.get("execution_mode") == "plan" and tool in {"recommend","compare"} else "single",
     )
 
 

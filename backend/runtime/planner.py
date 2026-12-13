@@ -23,6 +23,7 @@ class ShoppingPlan:
 
 
 def plan_shopping(query: str) -> ShoppingPlan | None:
+    query = re.sub(r"(?<=\d),(?=\d{3}\b)", "", query)
     start = _SEARCH.match(query)
     if not start or _WRITE.search(query):
         return None
@@ -57,7 +58,7 @@ def plan_shopping(query: str) -> ShoppingPlan | None:
         if size not in ("two", "three", "2", "3", "二", "两", "三"):
             return None
         count = 3 if size in ("three", "三", "3") else 2
-    limit = _LIMIT.search(query.replace(",", ""))
+    limit = _LIMIT.search(query)
     maximum = float(limit[1] or limit[2]) if limit else None
     strict = bool(limit and re.match(r"under|below|低于", limit[0], re.I))
     pick = bool(re.search(r"\b(recommend|pick|choose|best|suggest|select)\b|选|推荐|哪款|哪个", tail, re.I))

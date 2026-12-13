@@ -41,6 +41,7 @@ def test_plan(query, search, count, maximum):
 
 @pytest.fixture
 def agent(monkeypatch):
+    monkeypatch.setenv('CARTPILOT_RUNTIME_V2', '0')
     agent = Agent()
     def search(query, session, slots):
         cards = [{"product_id": pid, "title": pid} for pid in IDS[:slots["top_k"]]]

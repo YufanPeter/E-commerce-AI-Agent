@@ -46,6 +46,10 @@ from typing import Any
 from agent.composer import AnswerComposer, comparison_fallback
 from runtime.engine import TaskState, execute, finish_composition
 from runtime.planner import plan_shopping
+from runtime import llm_planner
+from runtime.contracts import Issue, Plan
+from runtime.validators import validate_plan
+from runtime.workflow import execute_v2, clarify
 from agent.execution import ToolPlan, draft_session
 from agent.turn_state import (
     _align_view_with_narrative, _capture_interrupt, _INTERRUPTED_EMPTY_NOTE, _INTERRUPTED_TEXT_SUFFIX,
@@ -628,16 +632,78 @@ class Agent:
         self, query: str, session: AgentSession, trace: dict[str, Any], *, prefetch: bool = False,
     ) -> ToolPlan:
         draft = draft_session(session)
-        shopping = plan_shopping(query) if not draft.task.pending else None
+        version = session.task.active_view.version
+        journal = session.journal
+        if journal and journal.saved and journal.saved["decision"]:
+            decision = IntentDecision(**json.loads(journal.saved["decision"]))
+            trace.update(decision=decision.to_dict(), recovery=True)
+            trace["timings"]["router_ms"] = 0
+            if journal.saved["plan"]:
+                restored = Plan.model_validate_json(journal.saved["plan"])
+                validate_plan(restored, journal.query, PROFILE.currency)
+                trace.update(mode="runtime_v2", plan=restored.model_dump())
+                return ToolPlan(decision, draft, version, runtime_plan=restored)
+            return ToolPlan(decision, draft, version)
+        pending = bool(draft.task.pending)
+        v2 = os.getenv("CARTPILOT_RUNTIME_V2", "1") != "0"
+        decision = None
+        if v2 and llm_planner.enabled():
+            if prefetch and _should_prefetch(query, draft):
+                self._prefetch_search_understanding(query, draft)
+            decision = self._safe_route(query, draft, trace)
+            # A request to discover a product and buy it cannot authorize a write
+            # against a different product left in the previous view.
+            if (not pending and re.search(r"\b(find|search|compare)\b|找|搜|对比", query, re.I)
+                    and re.search(r"\b(add|buy|checkout|purchase)\b|加购|加入购物车|下单", query, re.I)):
+                decision = IntentDecision("clarify", query, "high", "choose the product before a write")
+                trace["decision"] = decision.to_dict()
+                return ToolPlan(decision, draft, version, planning_error="mixed_action")
+            if pending or decision.tool not in {"recommend", "compare"}:
+                return ToolPlan(decision, draft, version)
+            # A fresh comparison with explicit shopping criteria has no visible
+            # products for CompareTool. Resolve the candidates through the planner.
+            if (decision.execution_mode == "single" and not draft.recall_hits()
+                    and not (decision.args or {}).get("positions")
+                    and re.search(r"\bcompare\s+(?:two|three|[23])\s+|(?:对比|比较)[两二三23]款", query, re.I)
+                    and not re.search(r"\b(?:these|those|them|previous|first|second)\b|这两|上次|之前", query, re.I)):
+                decision = replace(decision, tool="recommend", execution_mode="plan")
+                trace["decision"] = decision.to_dict()
+                trace["route_adjustment"] = "comparison_needs_candidates"
+            if decision.execution_mode == "plan":
+                start = time.perf_counter()
+                try:
+                    runtime_plan = llm_planner.plan(query, decision, draft, trace)
+                    if journal:
+                        journal.start(decision, runtime_plan)
+                    trace.update(mode="runtime_v2", plan=runtime_plan.model_dump())
+                    return ToolPlan(decision, draft, version, runtime_plan=runtime_plan)
+                except Issue as exc:
+                    if exc.code != "model_unavailable":
+                        return ToolPlan(decision, draft, version, planning_error=exc.code)
+                    trace["fallback_reason"] = exc.code
+                finally:
+                    trace["timings"]["planner_ms"] = round((time.perf_counter()-start)*1000, 2)
+            elif "router_error" not in trace:
+                return ToolPlan(decision, draft, version)
+        shopping = plan_shopping(query) if not pending else None
+        if (v2 and not pending and re.search(r"\b(total|combined|altogether)\b|总预算|合计|一共", query, re.I)
+                and re.search(r"\band\b|和|、|搭配|组合", query, re.I)):
+            decision = decision or IntentDecision("clarify", query, "low", "planning unavailable")
+            trace["decision"] = decision.to_dict()
+            return ToolPlan(decision, draft, version, planning_error="model_unavailable")
+        if v2 and re.search(r"不要|别选|don't|do not|not the", query, re.I):
+            shopping = None
         if shopping:
             decision = IntentDecision("compare", shopping.search, "high", "search then compare")
-            trace["timings"]["router_ms"] = 0
+            trace["timings"].setdefault("router_ms", 0)
             trace["decision"] = decision.to_dict()
             trace["mode"] = "multi_step"
             trace["plan"] = {"count": shopping.count, "max_price": shopping.maximum,
                              "steps": ["search", "details", "compare", "validate",
                                        "recommend" if shopping.pick else "summarize"]}
-            return ToolPlan(decision, draft, session.task.active_view.version, shopping)
+            return ToolPlan(decision, draft, version, shopping)
+        if decision is not None:
+            return ToolPlan(decision, draft, version, planning_error=trace.get("fallback_reason"))
         if prefetch and _should_prefetch(query, draft):
             self._prefetch_search_understanding(query, draft)
         decision = self._safe_route(query, draft, trace)
@@ -756,6 +822,8 @@ class Agent:
         raw_query: str = "",
     ) -> ToolResult:
         decision = plan.decision
+        if decision.tool == "cart" and session.journal and session.request_key:
+            session.journal.start(decision)
         rejected = plan.validate(session)
         if rejected:
             trace["execution"] = "skipped"
@@ -763,7 +831,11 @@ class Agent:
         draft = plan.draft
         t1 = time.perf_counter()
         try:
-            if plan.shopping:
+            if plan.planning_error:
+                tool_result = clarify(plan.planning_error)
+            elif plan.runtime_plan:
+                tool_result = execute_v2(plan, raw_query, session, self._tools, trace)
+            elif plan.shopping:
                 state = TaskState()
                 try:
                     tool_result = execute(plan.shopping, raw_query, draft, self._tools["recommend"],
@@ -789,7 +861,7 @@ class Agent:
                 tool_result = self._tools[decision.tool].run(tool_query, draft, slots=slots)
                 plan.publish(session, tool_result)
             trace["execution"] = "failed" if tool_result.payload.get("error") else "completed"
-            if plan.shopping and tool_result.tool_name == "clarify":
+            if (plan.shopping or plan.runtime_plan or plan.planning_error) and tool_result.tool_name == "clarify":
                 trace["execution"] = "needs_input"
         except IdempotencyConflict:
             raise
