@@ -23,7 +23,7 @@ import re
 from typing import Any
 
 from agent.llm_actions import ActionSpec, dispatch_action
-from agent.session import AgentSession
+from agent.session import AgentSession, ShoppingTask
 from agent.tools.base import ToolResult
 from agent.tools.resolve import (
     attribute_matches,
@@ -159,18 +159,26 @@ class CartTool:
 
     def run(self, query: str, session: AgentSession, slots: dict[str, Any]) -> ToolResult:
         action = slots.get("cart_action")
-        if action in {"add", "answer", "set_quantity", "change_spec", "remove", "checkout", "reorder"}:
+        if (action is None and session.request_key) or action in {"add", "answer", "set_quantity", "change_spec", "remove", "checkout", "reorder"}:
             # Amazon routing has already finished. Serialize target validation,
             # writes and the response snapshot on a request-local connection.
             def execute(tx: CartStore) -> dict[str, Any]:
                 worker = copy(self)
                 worker._store = tx
-                return worker._run(query, session, slots).to_dict()
+                result = worker._run(query, session, slots).to_dict()
+                # A process crash may occur before the session transaction. Retain
+                # pending SKU state with the write so a keyed retry can restore it.
+                if session.journal:
+                    result["_task"] = session.task.to_dict()
+                return result
 
             data, replayed = self._store.execute_once(
                 f"chat:{session.user_id or DEMO_USER_ID}:{session.session_id}",
                 session.request_key, {"query": self._user_text(session, query)}, execute,
             )
+            saved_task = data.pop("_task", None)
+            if replayed and saved_task and session.journal:
+                session.task = ShoppingTask.from_dict(saved_task)
             result = ToolResult(**data)
             if replayed:
                 result.payload.update(replayed=True, **self._snapshot())

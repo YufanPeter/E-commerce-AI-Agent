@@ -8,6 +8,7 @@ import sqlite3
 from typing import Any
 from uuid import uuid4
 
+from store import checkpoints
 from agent.session import AgentSession, Message
 from store.product_store import DEFAULT_DB_PATH
 
@@ -21,6 +22,7 @@ class SqliteSessionStore:
         self.db_path = db_path
         with closing(self._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
+            checkpoints.install(conn)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS agent_sessions (
                     session_id TEXT PRIMARY KEY, history_json TEXT NOT NULL, memory_json TEXT NOT NULL,
@@ -63,7 +65,7 @@ class SqliteSessionStore:
         )
 
     def save(self, session: AgentSession, *, turn_id: str | None = None, status: str = "completed",
-             result: dict[str, Any] | None = None) -> None:
+             result: dict[str, Any] | None = None, display_ack: bool = False) -> None:
         history = json.dumps([vars(m) for m in session.history], ensure_ascii=False)
         memory = json.dumps(session.persisted_memory(), ensure_ascii=False, allow_nan=False)
         sid = session.session_id
@@ -74,6 +76,12 @@ class SqliteSessionStore:
             """, (history, memory, sid, session.revision))
             if changed.rowcount != 1:
                 raise SessionConflict("Session changed. Reload the conversation.")
+            if session.journal is not None:
+                session.journal.finish(conn, status)
+            elif display_ack:
+                # Display acknowledgements are versioned, but do not start a new task.
+                conn.execute("UPDATE runtime_active SET revision=revision+1 WHERE sid=? AND revision=?",
+                             (sid,session.revision))
             if turn_id:
                 result = result or {}
                 conn.execute("""
@@ -90,4 +98,6 @@ class SqliteSessionStore:
                 UPDATE agent_sessions SET history_json='[]', memory_json='{}',
                     updated_at=datetime('now'), revision=revision+1 WHERE session_id=?
             """, (session_id,))
+            checkpoints.discard(conn,session_id)
+            conn.execute("UPDATE runtime_requests SET response=NULL WHERE sid=?", (session_id,))
             conn.execute("DELETE FROM agent_turns WHERE session_id=?", (session_id,))
