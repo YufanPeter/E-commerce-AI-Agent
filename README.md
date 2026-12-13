@@ -34,16 +34,18 @@ The project uses a native SwiftUI client, a FastAPI backend, a controllable `rou
 
 ## Core capabilities
 
-- **Multimodal input:** text, Chinese speech recognition, camera, and photo library.
+- **Multimodal input:** text, voice, and optional photo search (`CARTPILOT_AMAZON_VISION=1`).
 - **Conversational shopping:** recommendation, refinement, clarification, comparison, product detail, and cart operations.
 - **Context and memory:** resolves references such as “the second one,” keeps session context, and stores undoable user preferences.
 - **Hybrid retrieval:** structured filters + Chroma vector recall + BM25/RRF + optional reranking.
 - **Negative constraints:** handles requests such as “sunscreen without alcohol” at the product level.
 - **Grounded facts:** prices, SKUs, stock, and cart totals come from SQLite rather than generated text.
 
-The included catalog contains 100 products and 585 SKUs across beauty, electronics, apparel, and food/lifestyle categories.
+The default Amazon v2 snapshot contains 10,270 products and 61,708 simulated SKUs across beauty, electronics, clothing & sports, and home & kitchen. English and USD are the defaults. Stock and checkout are simulated.
 
 ## Architecture
+
+[Agent turn lifecycle and recovery (中文)](docs/agent-turns.zh-CN.md)
 
 ```mermaid
 flowchart LR
@@ -60,22 +62,6 @@ flowchart LR
 The LLM interprets intent and writes the response. Deterministic tools perform search, comparison, and cart mutations; SQLite remains the source of truth for product facts.
 
 ## Quick start
-
-### English Amazon catalog (development)
-
-Place the local `amazon_dense_10k/` dataset beside this README. Install the backend dependencies, then start the English catalog:
-
-```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r backend/requirements.txt
-bash scripts/start_amazon.sh
-```
-
-Open `client/AIShoppingGuide.xcodeproj` and run the iOS app with the local backend. Try **“Find smartwatches under $80, no watch bands”**, then **“Under $50”** and **“Compare the first and second.”** Product search is also available at `GET /products/search?q=...&limit=5`.
-
-This mode uses an offline English lexical retrieval baseline and historical **USD reference prices**. The snapshot does not provide verified purchasable variants or current stock. It runs in a separate SQLite database and never overwrites the demo database or an existing Amazon snapshot. See [backend setup](backend/README.md#english-amazon-catalog) for optional model features and limitations.
-
-### Legacy demo setup
 
 ```bash
 git clone https://github.com/YufanPeter/E-commerce-AI-Agent.git
@@ -95,7 +81,7 @@ The project uses three model capabilities; it does not require a specific model 
 | Capability | Where it is used | Interface requirement |
 | --- | --- | --- |
 | General multimodal LLM | Intent routing, query understanding, response composition, and image-to-query understanding | OpenAI-compatible chat API with function calling and image input |
-| Embedding model | Offline Chroma index construction, online text-query embedding, and image similarity | Text and image embeddings in the same vector space; compatible with the current multimodal embedding adapter |
+| Embedding model | Optional Chroma index construction and text-query embedding | Text and image embeddings in the same vector space; compatible with the current multimodal embedding adapter |
 | Reranking model (optional) | Reorders retrieved evidence chunks before product aggregation | Rerank API compatible with the current reranker response format |
 
 `LLM_PROVIDER` selects the primary chat provider (`deepseek`, `dashscope`, or `ark`); other configured providers become automatic fallbacks. See `.env.example` for every option.
@@ -118,21 +104,16 @@ To run without reranking, set `USE_RERANK=0`.
 
 ### 3. Install and initialize data
 
-A fresh clone must generate its local SQLite database and Chroma metadata once:
+If `backend/storage/amazon/v2/catalog.sqlite3` exists, go straight to startup. For a new database, supply `amazon_dense_10k/` in the project root. This offline import skips model verification of extracted attributes.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
-
-cd backend
-python -m store.import_product_data --reset
-python -m store.import_image_manifest
-python -m rag.build_chroma --reset
-cd ..
+(cd backend && python -m store.import_amazon --skip-verification)
 ```
 
-`rag.build_chroma` calls the embedding endpoint configured in `.env`.
+For verified attributes and vector indexes, use `bash scripts/build_amazon.sh` for the initial build instead. This uses paid APIs. See [backend setup](backend/README.md).
 
 ### 4. Start the backend
 
@@ -165,7 +146,7 @@ In Xcode, open **Product → Scheme → Edit Scheme → Run → Arguments**. Set
 Select an iPhone simulator, press **Run**, and try:
 
 ```text
-推荐一款 500 元以内、不要含酒精的防晒
+Find smartwatches under $80, no watch bands
 ```
 
 ## Try the API directly
@@ -175,7 +156,7 @@ FastAPI documentation is available at `http://127.0.0.1:8000/docs`.
 ```bash
 curl -N http://127.0.0.1:8000/chat/stream \
   -H 'Content-Type: application/json' \
-  -d '{"query":"推荐 500 元以内的降噪耳机","user_id":"demo_user"}'
+  -d '{"query":"Noise cancelling headphones under $80","user_id":"local-user"}'
 ```
 
 The stream emits session metadata, progress status, structured tool results, text tokens, optional preference updates, and a final `done` event.
@@ -200,7 +181,7 @@ client/AIShoppingGuide/
 ├── CartView.swift
 └── PreferenceView.swift
 
-data/          # Product JSON and catalog images
+amazon_dense_10k/  # Local Amazon source, supplied separately
 scripts/       # Local start, stop, restart, and development helpers
 ```
 
@@ -209,7 +190,7 @@ scripts/       # Local start, stop, restart, and development helpers
 ```bash
 cd backend
 ../.venv/bin/python -m pytest -q
-../.venv/bin/python -m eval.consistency_eval
+../.venv/bin/python -m eval.query_understanding_eval --rules
 ```
 
 More implementation details are available in [the system design document](docs/system-design.md), [backend/README.md](backend/README.md), and [client/README.md](client/README.md).

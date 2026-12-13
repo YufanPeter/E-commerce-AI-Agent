@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from agent.session import AgentSession
-from store.session_store import SqliteSessionStore
+from store.session_store import SessionConflict, SqliteSessionStore
 
 
 @pytest.fixture
@@ -60,10 +60,45 @@ def test_reset_removes_session(store):
     assert loaded.history == []
 
 
-def test_save_handles_unserializable_memory_gracefully(store):
+def test_nonserializable_memory_preserves_last_good_snapshot(store):
     sess = store.get_or_create("s4")
-    sess.working_memory["bad"] = object()  # 不可 JSON 序列化
-    # This should not raise; the in-memory fallback stores an empty state.
+    sess.task.ask("cart_sku", {"product_id": "p1"})
     store.save(sess)
-    loaded = SqliteSessionStore(db_path=store.db_path).get_or_create("s4")
-    assert loaded.working_memory == {}
+    sess.working_memory["bad"] = object()
+    with pytest.raises(TypeError):
+        store.save(sess)
+    loaded = store.get_or_create("s4")
+    assert loaded.task.pending_data("cart_sku") == {"product_id": "p1"}
+    assert loaded.revision == 1
+
+
+def test_stale_snapshot_cannot_overwrite_commit_or_reset(store):
+    first = store.get_or_create("s")
+    other = SqliteSessionStore(store.db_path)
+    stale = other.get_or_create("s")
+    first.add_user("latest")
+    store.save(first)
+    with pytest.raises(SessionConflict):
+        other.save(stale)
+    assert store.get_or_create("s").history[0].content == "latest"
+    other.reset("s")
+    with pytest.raises(SessionConflict):
+        store.save(first)
+    assert store.get_or_create("s").history == []
+
+
+def test_migration_preserves_old_history_and_is_repeatable(tmp_path):
+    db = tmp_path / "prior.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.executescript("""
+            CREATE TABLE agent_sessions(session_id TEXT PRIMARY KEY, history_json TEXT NOT NULL,
+                memory_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+            INSERT INTO agent_sessions(session_id,history_json,memory_json)
+                VALUES ('s', '[{"role":"user","content":"hello"}]', '{"session_summary":"earlier"}');
+        """)
+    store = SqliteSessionStore(db)
+    session = store.get_or_create("s")
+    assert session.revision == 0 and session.history[0].content == "hello"
+    store.save(session, turn_id="t")
+    restored = SqliteSessionStore(db).get_or_create("s")
+    assert restored.revision == 1 and restored.working_memory["session_summary"] == "earlier"

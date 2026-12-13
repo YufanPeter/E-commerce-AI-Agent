@@ -1,129 +1,93 @@
+"""Versioned session snapshots. A completed turn and its journal entry commit together."""
 from __future__ import annotations
 
-"""Persist ``AgentSession`` in SQLite so multi-turn context survives restarts.
-
-The original in-memory store lost history and working memory whenever the backend
-restarted, even though the client retained its own local display history.
-
-``AgentSession`` history and working memory are JSON-serializable and stored together in
-one row, then reconstructed on load.
-
-The store reuses the catalog database and lazily creates ``agent_sessions``. This suits a
-single-worker demo; horizontal scaling can move session state to a shared service.
-"""
-
+from contextlib import closing
 import json
-import logging
-import sqlite3
 from pathlib import Path
+import sqlite3
+from typing import Any
+from uuid import uuid4
 
 from agent.session import AgentSession, Message
 from store.product_store import DEFAULT_DB_PATH
 
 
-logger = logging.getLogger(__name__)
-
-_CREATE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS agent_sessions (
-    session_id   TEXT PRIMARY KEY,
-    history_json TEXT NOT NULL,
-    memory_json  TEXT NOT NULL,
-    updated_at   TEXT NOT NULL DEFAULT (datetime('now'))
-)
-"""
+class SessionConflict(Exception):
+    """A more recent turn or reset already owns this session."""
 
 
 class SqliteSessionStore:
-    """SQLite session store compatible with the original in-memory API."""
-
     def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
         self.db_path = db_path
-        self._ensure_table()
+        with closing(self._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS agent_sessions (
+                    session_id TEXT PRIMARY KEY, history_json TEXT NOT NULL, memory_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now')), revision INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(agent_sessions)")}
+            if "revision" not in columns:
+                conn.execute("ALTER TABLE agent_sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            # Keep execution metadata, never duplicate chat text, images or addresses.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS agent_turns (
+                    session_id TEXT NOT NULL, revision INTEGER NOT NULL, turn_id TEXT NOT NULL,
+                    status TEXT NOT NULL, tool TEXT, action TEXT, view_version INTEGER NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY(session_id, revision), UNIQUE(session_id, turn_id)
+                )
+            """)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def _ensure_table(self) -> None:
-        try:
-            with self._connect() as conn:
-                conn.execute(_CREATE_TABLE_SQL)
-        except Exception:  # noqa: BLE001 - table creation must not block startup
-            logger.exception("Failed to create agent_sessions; sessions will not be persisted")
-
-    # ------------------------------ Read ------------------------------
-
     def get_or_create(self, session_id: str | None) -> AgentSession:
-        """Restore a stored session or create and persist a new one."""
-        if session_id:
-            loaded = self._load(session_id)
-            if loaded is not None:
-                return loaded
-        session = AgentSession(session_id=session_id) if session_id else AgentSession()
-        self.save(session)
-        return session
-
-    def _load(self, session_id: str) -> AgentSession | None:
-        try:
-            with self._connect() as conn:
-                row = conn.execute(
-                    "SELECT history_json, memory_json FROM agent_sessions WHERE session_id = ?",
-                    (session_id,),
-                ).fetchone()
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to read session %s", session_id)
-            return None
-        if row is None:
-            return None
-        try:
-            history = [
-                Message(role=m["role"], content=m["content"])
-                for m in json.loads(row["history_json"])
-            ]
-            memory = json.loads(row["memory_json"])
-        except Exception:  # noqa: BLE001 - corrupt state becomes a new session
-            logger.exception("Failed to deserialize session %s", session_id)
-            return None
-        return AgentSession(
-            session_id=session_id, history=history, working_memory=memory
-        )
-
-    # ------------------------------ Write ------------------------------
-
-    def save(self, session: AgentSession) -> None:
-        """Overwrite persisted state after a turn so restarts can recover it."""
-        history_json = json.dumps(
-            [{"role": m.role, "content": m.content} for m in session.history],
-            ensure_ascii=False,
-        )
-        try:
-            memory_json = json.dumps(session.persisted_memory(), ensure_ascii=False)
-        except (TypeError, ValueError):
-            # Working memory should be JSON-safe; fall back to an empty object if not.
-            logger.warning("Session %s has non-serializable working memory; storing an empty value", session.session_id)
-            memory_json = "{}"
-        try:
-            with self._connect() as conn:
+        sid = session_id or uuid4().hex
+        with closing(self._connect()) as conn, conn:
+            row = conn.execute("SELECT * FROM agent_sessions WHERE session_id=?", (sid,)).fetchone()
+            if row is None:
                 conn.execute(
-                    """
-                    INSERT INTO agent_sessions (session_id, history_json, memory_json, updated_at)
-                    VALUES (?, ?, ?, datetime('now'))
-                    ON CONFLICT(session_id) DO UPDATE SET
-                        history_json = excluded.history_json,
-                        memory_json  = excluded.memory_json,
-                        updated_at   = excluded.updated_at
-                    """,
-                    (session.session_id, history_json, memory_json),
+                    "INSERT OR IGNORE INTO agent_sessions(session_id,history_json,memory_json) VALUES (?, '[]', '{}')",
+                    (sid,),
                 )
-        except Exception:  # noqa: BLE001 - persistence must not fail the turn
-            logger.exception("Failed to save session %s", session.session_id)
+                row = conn.execute("SELECT * FROM agent_sessions WHERE session_id=?", (sid,)).fetchone()
+        # Never mistake a read or decoding error for a missing session.
+        return AgentSession(
+            session_id=sid, revision=row["revision"],
+            history=[Message(**m) for m in json.loads(row["history_json"])],
+            working_memory=json.loads(row["memory_json"]),
+        )
+
+    def save(self, session: AgentSession, *, turn_id: str | None = None, status: str = "completed",
+             result: dict[str, Any] | None = None) -> None:
+        history = json.dumps([vars(m) for m in session.history], ensure_ascii=False)
+        memory = json.dumps(session.persisted_memory(), ensure_ascii=False, allow_nan=False)
+        sid = session.session_id
+        with closing(self._connect()) as conn, conn:
+            changed = conn.execute("""
+                UPDATE agent_sessions SET history_json=?, memory_json=?, updated_at=datetime('now'),
+                    revision=revision+1 WHERE session_id=? AND revision=?
+            """, (history, memory, sid, session.revision))
+            if changed.rowcount != 1:
+                raise SessionConflict("Session changed. Reload the conversation.")
+            if turn_id:
+                result = result or {}
+                conn.execute("""
+                    INSERT INTO agent_turns(session_id, revision, turn_id, status, tool, action, view_version)
+                    VALUES (?,?,?,?,?,?,?)
+                """, (sid, session.revision + 1, turn_id, status, result.get("tool_name"),
+                      (result.get("payload") or {}).get("action"), session.task.active_view.version))
+        session.revision += 1
 
     def reset(self, session_id: str) -> None:
-        try:
-            with self._connect() as conn:
-                conn.execute(
-                    "DELETE FROM agent_sessions WHERE session_id = ?", (session_id,)
-                )
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to delete session %s", session_id)
+        # Preserve the monotonic revision so a late writer cannot resurrect a reset conversation.
+        with closing(self._connect()) as conn, conn:
+            conn.execute("""
+                UPDATE agent_sessions SET history_json='[]', memory_json='{}',
+                    updated_at=datetime('now'), revision=revision+1 WHERE session_id=?
+            """, (session_id,))
+            conn.execute("DELETE FROM agent_turns WHERE session_id=?", (session_id,))

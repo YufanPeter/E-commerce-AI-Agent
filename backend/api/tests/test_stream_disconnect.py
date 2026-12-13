@@ -17,7 +17,7 @@ import uvicorn
 
 from agent.orchestrator import Agent
 from agent.tools.base import ToolResult
-from store.session_store import SqliteSessionStore
+from store.session_store import SessionConflict, SqliteSessionStore
 
 
 class _EndlessStream:
@@ -186,6 +186,10 @@ def test_turn_being_saved_is_not_abandoned():
     gate = _SessionTurnGate(wait_seconds=0.01, save_grace_seconds=0.01)
     saving = gate.begin("s", "推荐跑鞋")
     assert gate.claim_save(saving) is True
+    with pytest.raises(SessionConflict):
+        gate.begin("s", "只要便宜的")
+    assert gate._active["s"] is saving
+    gate.finish("s", saving)
     assert gate.begin("s", "只要便宜的").replay == []
     assert not saving.abandoned
 

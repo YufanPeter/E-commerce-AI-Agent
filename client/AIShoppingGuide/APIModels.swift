@@ -334,6 +334,7 @@ struct AgentToolActionPayload: Codable, Hashable {
 }
 
 enum AgentStreamEventType: String, Codable, Hashable {
+    case turnStarted
     case status
     case textDelta
     /// 结构化流式：开场白的一段增量文本（按到达顺序逐字渲染）。

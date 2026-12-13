@@ -67,6 +67,7 @@ MESSAGES: dict[str, str] = {
     'cart.spec_changed': '已把「{title}」换成{spec}，购物车合计 {total} 元。',
     'cart.spec_not_found': '「{title}」想换成哪个规格？可选：{options}。',
     'cart.spec_unavailable': '「{title}」没有{spec}这个规格，可选：{options}。',
+    'cart.changed': '购物车已变动，请核对最新商品后再试。',
     'cart.ask_which_line': '想改购物车里的哪一件？可以说「第一件换成 L 码」。',
     'cart.ask_quantity': '要改成几件呢？比如「第一件改成 2 个」。',
     'cart.quantity_removed': '已把「{title}」从购物车移除。',

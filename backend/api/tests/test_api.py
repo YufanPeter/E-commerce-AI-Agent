@@ -397,6 +397,23 @@ class TestCheckoutAndOrders:
         assert orders.json()["orders"][0]["lines"][0]["title"] == "洁面乳"
         assert m._user_memory.recent_events("u1")[0]["type"] == "checkout"
 
+    def test_cart_api_idempotency_survives_reopened_store(self, client, tmp_path):
+        c, m, store, db, OrderStore, CartStore = self._setup(client, tmp_path)
+        with patch.object(m, "CartStore", lambda: CartStore(db)):
+            headers = {"Idempotency-Key": "add-1"}
+            add = {"action": "add", "productID": "p1"}
+            for _ in range(2):
+                assert c.post("/cart/mutate", json=add, headers=headers).json()["cart"]["item_count"] == 1
+            assert c.post("/cart/mutate", json={**add, "quantity": 2}, headers=headers).status_code == 409
+            headers = {"Idempotency-Key": "order-1"}
+            first = c.post("/cart/checkout", json={"user_id": "u1"}, headers=headers)
+            store.add_product("p1")
+            retry = c.post("/cart/checkout", json={"user_id": "u1"}, headers=headers)
+            assert first.json()["order"] == retry.json()["order"]
+            assert retry.json()["cart"]["item_count"] == 1
+            assert len(OrderStore(db).list_orders("u1")) == 1
+            assert len(m._user_memory.recent_events("u1")) == 1
+
     def test_checkout_empty_cart_is_rejected(self, client, tmp_path):
         c, m, _, db, _, CartStore = self._setup(client, tmp_path)
         with patch.object(m, "CartStore", lambda: CartStore(db)):
@@ -549,6 +566,7 @@ class TestCartMutate:
 
         with patch("api.main.CartStore") as MockStore:
             store = MockStore.return_value
+            store.execute_once.side_effect = lambda *args: args[-1](store)
             store.remove_item.return_value = True
             store.list_items.return_value = []
             r = c.post("/cart/mutate", json={"action": "remove", "cartItemID": "12"})
@@ -561,6 +579,7 @@ class TestCartMutate:
         c, _ = client
 
         with patch("api.main.CartStore") as MockStore:
+            MockStore.return_value.execute_once.side_effect = lambda *args: args[-1](MockStore.return_value)
             MockStore.return_value.remove_item.return_value = False
             r = c.post("/cart/mutate", json={"action": "remove", "cartItemID": "12"})
 

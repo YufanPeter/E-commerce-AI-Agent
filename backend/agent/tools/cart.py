@@ -15,6 +15,7 @@ or recent hits, while cart ordinals refer to cart-line order, not recommendation
 If LLM action dispatch fails, the safe fallback is to show the current cart.
 """
 
+from copy import copy
 import dataclasses
 import logging
 from collections import OrderedDict
@@ -157,6 +158,30 @@ class CartTool:
         self._products = product_store or ProductStore()
 
     def run(self, query: str, session: AgentSession, slots: dict[str, Any]) -> ToolResult:
+        action = slots.get("cart_action")
+        if action in {"add", "answer", "set_quantity", "change_spec", "remove", "checkout", "reorder"}:
+            # Amazon routing has already finished. Serialize target validation,
+            # writes and the response snapshot on a request-local connection.
+            def execute(tx: CartStore) -> dict[str, Any]:
+                worker = copy(self)
+                worker._store = tx
+                return worker._run(query, session, slots).to_dict()
+
+            data, replayed = self._store.execute_once(
+                f"chat:{session.user_id or DEMO_USER_ID}:{session.session_id}",
+                session.request_key, {"query": self._user_text(session, query)}, execute,
+            )
+            result = ToolResult(**data)
+            if replayed:
+                result.payload.update(replayed=True, **self._snapshot())
+        else:
+            result = self._run(query, session, slots)
+        snapshot = result.payload.get("cart")
+        if snapshot is not None:
+            session.task.sync_cart(snapshot["lines"], show=result.payload.get("action") == "view")
+        return result
+
+    def _run(self, query: str, session: AgentSession, slots: dict[str, Any]) -> ToolResult:
         # Use the raw utterance for product/SKU resolution because a router rewrite may
         # inject contextual product names. The rewritten query is used only for action type.
         raw_query = self._user_text(session, query)
@@ -201,7 +226,7 @@ class CartTool:
             pending_add = session.task.pending_data("cart_pick")
             if pending_add:
                 return self._resolve_pending_add(query, session, pending_add)
-            action = "add"  # Nothing was waiting, so the answer names a product to add.
+            return self._plain(t("cart.ask_add"))
         session.task.end_pending("cart_sku", "cart_pick")
         args = {"cart_index": slots.get("cart_item"), "quantity": slots.get("quantity")}
         logger.info("cart: routed action=%s args=%s", action, args)
@@ -210,6 +235,11 @@ class CartTool:
     def _perform(
         self, action: str, query: str, session: AgentSession, args: dict[str, Any], slots: dict[str, Any],
     ) -> ToolResult:
+        if action in {"remove", "set_quantity", "change_spec", "checkout"} and session.task.active_view.kind == "cart":
+            snapshot = self._snapshot()
+            current = session.task.cart_items(snapshot["cart"]["lines"])
+            if current != session.task.active_view.items:
+                return self._reported({"action": "view", **snapshot}, t("cart.changed"))
         if action == "add":
             return self._add(query, session, args, slots)
         if action == "change_spec":
@@ -710,8 +740,8 @@ class CartTool:
     def _view(self, session: AgentSession) -> ToolResult:
         snapshot = self._snapshot()
         if not snapshot["cart"]["lines"]:
+            session.task.sync_cart([])
             return self._plain(t("cart.empty"))
-        session.task.show("cart", [{"product_id": line["product_id"], "title": line["title"]} for line in snapshot["cart"]["lines"]])
         total = snapshot["cart"]["total"]
         rows = "\n".join(
             f"{i + 1}. {line['title'][:60]} × {line['quantity']} — {format_money(line['unit_price'] * line['quantity'])}"
@@ -729,7 +759,7 @@ class CartTool:
         except CartStockError as exc:
             return self._plain(str(exc))
         return self._reported(
-            {"action": "checkout", "order": order.to_dict()},
+            {"action": "checkout", "order": order.to_dict(), **self._snapshot()},
             t("cart.ordered", order_id=order.order_id, count=order.to_dict()["item_count"], total=order.total,
               money=format_money(order.total), address=order.address),
         )
@@ -891,10 +921,12 @@ class CartTool:
     # ------------------------------ 辅助 ------------------------------
 
     def _target_line(self, cart_index: Any):
-        """Resolve a cart ordinal to a line, defaulting to the first line."""
+        """An omitted target is unambiguous only in a one-line cart."""
         lines = self._store.list_items()
         if not lines:
             raise CartNotFoundError(t("cart.error.empty"))
+        if cart_index is None and len(lines) != 1:
+            raise CartNotFoundError(t("cart.ask_which_line"))
         i = (int(cart_index) - 1) if cart_index is not None else 0
         if not (0 <= i < len(lines)):
             raise CartNotFoundError(t("cart.error.no_index", index=cart_index))

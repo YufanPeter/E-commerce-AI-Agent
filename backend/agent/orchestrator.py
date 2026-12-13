@@ -24,7 +24,7 @@ Turn pipeline:
     AgentResponse(decision, tool_result, narrative, trace)
 
 Fallback strategy:
-    - Router failures default to recommendation.
+    - An unavailable Amazon router asks for a retry on follow-ups and preserves the pending task.
     - Tool failures produce a fallback response and record the error in the trace.
     - Blocking composer failures use a local fallback message.
     - Streaming composer failures append a fallback; emitted pieces are still stored in
@@ -44,6 +44,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent.composer import AnswerComposer
+from agent.execution import ToolPlan, draft_session
+from agent.turn_state import (
+    _align_view_with_narrative, _capture_interrupt, _INTERRUPTED_EMPTY_NOTE, _INTERRUPTED_TEXT_SUFFIX,
+)
 from agent.intent_router import IntentDecision, KNOWN_TOOLS, route
 from agent.session import AgentSession
 from agent.tools.base import Tool, ToolResult
@@ -56,6 +60,7 @@ from agent.tools.resolve import has_relative_reference, resolve_by_name, resolve
 from agent.turn_args import cleared_constraints, routed_slots, tool_slots
 from agent.tools.recommend import RecommendTool
 from agent.tools.refine import RefineTool, parse_more_request
+from store.cart_store import IdempotencyConflict
 
 
 logger = logging.getLogger(__name__)
@@ -191,20 +196,30 @@ class Agent:
 
     # ----------------------------- Blocking -----------------------------
 
+    def _start_text(self, query: str, session: AgentSession, trace: dict[str, Any]) -> AgentResponse | None:
+        """Both transports apply the same shortcuts and append the user exactly once."""
+        if not query:
+            return self._build_empty_query_response(session, trace)
+        session.add_user(query)
+        if not _cancels_interrupted_turn(query, session):
+            return None
+        decision = IntentDecision("clarify", query, "high", "user cancelled the interrupted turn")
+        result = ToolResult("clarify", narrative_override=_CANCEL_ACK, needs_composer=False)
+        session.task.end_pending()
+        session.add_assistant(_CANCEL_ACK)
+        return AgentResponse(decision, result, _CANCEL_ACK, trace)
+
     def handle_turn(self, query: str, session: AgentSession) -> AgentResponse:
         trace: dict[str, Any] = {"timings": {}}
         query = (query or "").strip()
 
-        # Clarify empty input directly and avoid a router LLM call.
-        if not query:
-            return self._build_empty_query_response(session, trace)
+        shortcut = self._start_text(query, session, trace)
+        if shortcut:
+            return shortcut
 
-        session.add_user(query)
-
-        if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query, session)
-        decision = self._safe_route(query, session, trace)
-        tool_result = _acknowledge_memory(self._safe_run_tool(decision, session, trace, raw_query=query), decision, session)
+        plan = self._plan(query, session, trace, prefetch=True)
+        decision = plan.decision
+        tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
 
         t2 = time.perf_counter()
         try:
@@ -244,40 +259,18 @@ class Agent:
         trace: dict[str, Any] = {"timings": {}}
         query = (query or "").strip()
 
-        # Match blocking behavior for empty input and emit clarification as a token.
-        if not query:
-            resp = self._build_empty_query_response(session, trace)
-            yield {"type": "meta", "data": {
-                "decision": resp.decision.to_dict(),
-                "trace": resp.trace,
-            }}
-            yield {"type": "tool_result", "data": resp.tool_result.to_dict()}
-            yield {"type": "token", "data": resp.narrative}
-            yield {"type": "done", "data": {"timings": trace["timings"], "narrative": resp.narrative}}
-            return
-
-        session.add_user(query)
-
-        if _cancels_interrupted_turn(query, session):
-            decision = IntentDecision(
-                tool="clarify",
-                rewritten_query=query,
-                confidence="high",
-                reasoning="user cancelled the interrupted turn",
-            )
-            result = ToolResult(tool_name="clarify", payload={}, narrative_override=_CANCEL_ACK, needs_composer=False)
-            session.add_assistant(_CANCEL_ACK)
-            yield {"type": "meta", "data": {"decision": decision.to_dict(), "trace": {"timings": {}}}}
-            yield {"type": "tool_result", "data": result.to_dict()}
-            yield {"type": "token", "data": _CANCEL_ACK}
-            yield {"type": "done", "data": {"timings": trace["timings"], "narrative": _CANCEL_ACK}}
+        shortcut = self._start_text(query, session, trace)
+        if shortcut:
+            yield {"type": "meta", "data": {"decision": shortcut.decision.to_dict(), "trace": trace}}
+            yield {"type": "tool_result", "data": shortcut.tool_result.to_dict()}
+            yield {"type": "token", "data": shortcut.narrative}
+            yield {"type": "done", "data": {"timings": trace["timings"], "narrative": shortcut.narrative}}
             return
 
         # ① 路由（同时后台预取 query 解析 / 多需求拆解，和 router 并行）
         yield {"type": "status", "data": {"phase": "routing", "message": t("status.thinking")}}
-        if _should_prefetch(query, session):
-            self._prefetch_search_understanding(query, session)
-        decision = self._safe_route(query, session, trace)
+        plan = self._plan(query, session, trace, prefetch=True)
+        decision = plan.decision
         yield {"type": "meta", "data": {
             "decision": decision.to_dict(),
             "trace": {k: v for k, v in trace.items() if k != "timings"} | {"timings": dict(trace["timings"])},
@@ -289,7 +282,7 @@ class Agent:
             "tool": decision.tool,
             "message": _tool_step_text(decision, query),
         }}
-        tool_result = _acknowledge_memory(self._safe_run_tool(decision, session, trace, raw_query=query), decision, session)
+        tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
         yield {"type": "tool_result", "data": tool_result.to_dict()}
 
         # ③ Composer：流式（结构化事件）
@@ -398,15 +391,17 @@ class Agent:
         }}
         t1 = time.perf_counter()
         recommend = self._tools["recommend"]
+        plan = ToolPlan(decision, draft_session(session), session.task.active_view.version)
         try:
             try:
                 tool_result = recommend.run_image(
-                    effective_query, image, session,
+                    effective_query, image, plan.draft,
                     image_embedding=embedding_future, parsed=prebuilt_parsed,
                 )
             except TypeError:
                 # 测试 stub / 老实现不认识 image_embedding 参数
-                tool_result = recommend.run_image(effective_query, image, session)
+                tool_result = recommend.run_image(effective_query, image, plan.draft)
+            plan.publish(session, tool_result)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Visual search tool failed")
             trace["tool_error"] = repr(exc)
@@ -618,15 +613,27 @@ class Agent:
             from agent.amazon import with_cheaper_bound
 
             decision = with_cheaper_bound(decision, session)
+        if args.get("unavailable"):
+            return decision
         answering = decision.tool == "cart" and args.get("cart_action") in {"answer", "cancel"}
         if not answering:
             session.task.end_pending("cart_sku", "cart_pick")  # The shopper moved on.
         return decision
 
+    def _plan(
+        self, query: str, session: AgentSession, trace: dict[str, Any], *, prefetch: bool = False,
+    ) -> ToolPlan:
+        draft = draft_session(session)
+        if prefetch and _should_prefetch(query, draft):
+            self._prefetch_search_understanding(query, draft)
+        decision = self._safe_route(query, draft, trace)
+        return ToolPlan(decision, draft, session.task.active_view.version)
+
     def decide(self, query: str, session: AgentSession, trace: dict[str, Any]) -> tuple[IntentDecision, dict[str, Any]]:
         """The tool for this turn and the arguments it will act on, without running it."""
-        decision = self._safe_route(query, session, trace)
-        return decision, self._slots_for(decision, query, session)
+        plan = self._plan(query, session, trace)
+        decision = plan.decision
+        return decision, self._slots_for(decision, query, plan.draft)
 
     @staticmethod
     def _slots_for(decision: IntentDecision, raw_query: str, session: AgentSession) -> dict[str, Any]:
@@ -729,19 +736,22 @@ class Agent:
 
     def _safe_run_tool(
         self,
-        decision: IntentDecision,
+        plan: ToolPlan,
         session: AgentSession,
         trace: dict[str, Any],
         raw_query: str = "",
     ) -> ToolResult:
-        if (decision.args or {}).get("unavailable"):
-            return ToolResult(tool_name="fallback", payload={"query": raw_query}, narrative_override=t("error.tool"), needs_composer=False)
-        tool = self._tools[decision.tool]
+        decision = plan.decision
+        rejected = plan.validate(session)
+        if rejected:
+            trace["execution"] = "skipped"
+            return rejected
+        draft = plan.draft
         t1 = time.perf_counter()
         try:
             # Tools that resolve ordinals or demonstratives must receive the raw query;
             # a rewritten product name could otherwise change the referenced item.
-            slots = self._slots_for(decision, raw_query, session)
+            slots = self._slots_for(decision, raw_query, draft)
             # A rewrite can restore the very condition the shopper just withdrew.
             uses_raw = (decision.tool in {"compare", "product_detail"} or "constraint_ops" in slots
                         or _first_catalog_search(decision, session, slots))
@@ -749,8 +759,13 @@ class Agent:
             more_label = parse_more_request(raw_query)
             if decision.tool == "refine" and more_label is not None and session.recall_parsed():
                 slots["more_label"] = more_label
-            tool_result = tool.run(tool_query, session, slots=slots)
+            tool_result = self._tools[decision.tool].run(tool_query, draft, slots=slots)
+            plan.publish(session, tool_result)
+            trace["execution"] = "failed" if tool_result.payload.get("error") else "completed"
+        except IdempotencyConflict:
+            raise
         except Exception as exc:  # noqa: BLE001
+            trace["execution"] = "failed"
             logger.exception("Tool %s failed", decision.tool)
             trace["tool_error"] = repr(exc)
             tool_result = ToolResult(
@@ -761,7 +776,7 @@ class Agent:
             )
         trace["timings"]["tool_ms"] = int((time.perf_counter() - t1) * 1000)
         logger.info("tool %s done in %dms", decision.tool, trace["timings"]["tool_ms"])
-        return tool_result
+        return _acknowledge_memory(tool_result, decision, session)
 
     def _build_empty_query_response(
         self, session: AgentSession, trace: dict[str, Any],
@@ -857,13 +872,13 @@ def _compose_step_text(tool_result: ToolResult) -> str:
     return f"{found}，正在写推荐理由…"
 
 
-_INTERRUPTED_EMPTY_NOTE = "（用户中断了这轮回答，尚未给出结果）"
-_INTERRUPTED_TEXT_SUFFIX = "（回答被用户中断）"
 # 打断之后只说了"算了"：整句都是取消的话才算，"算了，看看手机"还要继续处理。
 _CANCEL_ONLY_RE = re.compile(
     r"^(?:算了|不要了?|不用了?|不看了?|不买了?|不找了?|先不[看要用买找]了?|别[找搜看]了|取消|没事了?|吧|啊|呀|哈)+$"
 )
-_CANCEL_ACK = "好的，先不看了。想找别的随时告诉我。"
+if is_english():
+    _CANCEL_ONLY_RE = re.compile(r"^(?:cancel|stop|nevermind|forgetit|no(?:thanks)?|don['’]?t)$", re.I)
+_CANCEL_ACK = "Okay, I’ll stop here." if is_english() else "好的，先不看了。想找别的随时告诉我。"
 
 
 def _acknowledge_memory(result: ToolResult, decision: IntentDecision, session: AgentSession) -> ToolResult:
@@ -903,116 +918,6 @@ def _cancels_interrupted_turn(query: str, session: AgentSession) -> bool:
     )
 
 
-
-
-class _TurnProgress:
-    """记录本轮已经发给客户端的内容，中断时据此写入历史和工作记忆。"""
-
-    def __init__(self, prior_hits: list[Any]) -> None:
-        self._prior_hits = prior_hits
-        self._opening = ""
-        self._items: list[dict[str, str]] = []
-        self._summary = ""
-        self._tokens: list[str] = []
-        self._structured = False
-
-    def observe(self, event: dict[str, Any]) -> None:
-        kind = event.get("type")
-        data = event.get("data")
-        if kind == "token" and isinstance(data, str):
-            self._tokens.append(data)
-        if kind != "narrative" or not isinstance(data, dict):
-            return
-        self._structured = True
-        part = data.get("part")
-        if part == "opening":
-            self._opening += data.get("delta") or ""
-        elif part == "opening_end":
-            self._opening = data.get("text") or self._opening
-        elif part == "item" and data.get("productId"):
-            item = {"productId": data["productId"], "description": data.get("description") or ""}
-            if data.get("group"):
-                item["group"] = data["group"]
-            self._items.append(item)
-        elif part == "summary":
-            self._summary = data.get("text") or ""
-
-    def commit(self, session: AgentSession) -> None:
-        """用户消息还没有回答时才写入，已正常结束的回合不受影响。"""
-        if not session.history or session.history[-1].role != "user":
-            return
-        session.add_assistant(self._narrative())
-        self._align_last_hits(session)
-
-    def align_order_with_display(self, session: AgentSession) -> None:
-        _align_view_with_items(session, self._items)
-
-    def _narrative(self) -> str:
-        if self._structured:
-            structured: dict[str, Any] = {"opening": self._opening, "items": self._items, "followup": []}
-            if self._summary:
-                structured["summary"] = self._summary
-            structured["interrupted"] = True
-            return json.dumps(structured, ensure_ascii=False)
-        text = "".join(self._tokens).strip()
-        return f"{text}{_INTERRUPTED_TEXT_SUFFIX}" if text else _INTERRUPTED_EMPTY_NOTE
-
-    def _align_last_hits(self, session: AgentSession) -> None:
-        """让"第二个"指向用户实际看到的第二个：一张卡都没发就恢复上一轮的引用。
-        没展示出来的商品也不算看过，之后"看更多"还能出现。"""
-        by_id = {hit.get("product_id"): hit for hit in session.recall_hits()}
-        shown = [by_id[item["productId"]] for item in self._items if item["productId"] in by_id]
-        shown_ids = {hit.get("product_id") for hit in shown}
-        unshown_ids = {pid for pid in by_id if pid not in shown_ids}
-        session.task.seen_product_ids = [pid for pid in session.recall_seen() if pid not in unshown_ids]
-        if not self._items:
-            session.task.active_view.items = self._prior_hits
-        elif shown:
-            session.task.active_view.items = shown
-
-
-def _align_view_with_items(session: AgentSession, items: list[dict[str, Any]]) -> None:
-    """模型分组时会调整商品顺序，"第一个"要按屏幕上的顺序算。
-
-    没有解说的商品客户端会排在最后，这里保持一致。"""
-    hits = session.recall_hits()
-    by_id = {hit.get("product_id"): hit for hit in hits}
-    shown = [by_id[item["productId"]] for item in items if item.get("productId") in by_id]
-    if not shown:
-        return
-    shown_ids = {hit.get("product_id") for hit in shown}
-    rest = [hit for hit in hits if hit.get("product_id") not in shown_ids]
-    session.task.active_view.items = shown + rest
-
-
-def _align_view_with_narrative(session: AgentSession, narrative: str) -> None:
-    """The non-streaming reply is the same structured JSON; align by its items too."""
-    try:
-        data = json.loads(narrative)
-    except (TypeError, ValueError):
-        return
-    items = data.get("items") if isinstance(data, dict) else None
-    if isinstance(items, list):
-        _align_view_with_items(session, [item for item in items if isinstance(item, dict)])
-
-
-def _capture_interrupt(
-    events: Iterator[dict[str, Any]],
-    session: AgentSession,
-) -> Iterator[dict[str, Any]]:
-    """转发回合事件。调用方提前关闭生成器时，把已发出的部分记入会话。"""
-    progress = _TurnProgress(prior_hits=list(session.recall_hits()))
-    try:
-        for event in events:
-            progress.observe(event)
-            if event.get("type") == "done":
-                progress.align_order_with_display(session)
-            yield event
-    except GeneratorExit:
-        progress.commit(session)
-        raise
-    finally:
-        events.close()
 
 
 def _prefetch_image_embedding(image: str) -> Any | None:

@@ -102,12 +102,15 @@ class OrderStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        ensure_order_tables(conn)
         return conn
 
     def list_orders(self, user_id: str, limit: int = 20) -> list[dict[str, Any]]:
         """最近的订单在前，每单带完整商品行。"""
         with self._connect() as conn:
+            # Reading an empty order history must not request a second SQLite
+            # write lock while the cart action owns the transaction.
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='orders'").fetchone():
+                return []
             rows = conn.execute(
                 "SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
                 (user_id, limit),

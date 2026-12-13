@@ -281,3 +281,32 @@ def test_chat_checkout_is_saved_under_the_user(tool, store: CartStore, db: Path,
     monkeypatch.setattr("agent.tools.cart.dispatch_action", lambda *a, **k: ActionDecision("checkout", {}))
     tool.run("下单吧", _session("下单吧"), {})
     assert OrderStore(db).list_orders("u1")[0]["total"] == 52
+
+
+def test_racing_checkouts_cannot_order_the_same_line_twice(store, db):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    store.add_product("p1")
+    start = Barrier(2)
+
+    def checkout():
+        start.wait(timeout=3)
+        try:
+            return CartStore(db).build_order(order_user_id="u1").order_id
+        except CartNotFoundError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        orders = list(pool.map(lambda _: checkout(), range(2)))
+    assert orders.count(None) == 1
+    assert len(OrderStore(db).list_orders("u1")) == 1
+    assert store.list_items() == []
+
+
+def test_missing_requested_line_rejects_entire_checkout(store, db):
+    line = store.add_product("p1")
+    with pytest.raises(CartNotFoundError):
+        store.build_order(order_user_id="u1", cart_item_ids=[line.cart_item_id, 12345])
+    assert store.list_items() == [line]
+    assert not OrderStore(db).list_orders("u1")

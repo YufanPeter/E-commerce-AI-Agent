@@ -42,6 +42,7 @@ struct GuideView: View {
     @State private var lastQuery: String = ""
     @State private var currentConversationID = UUID()
     @State private var currentSessionID = UUID().uuidString
+    @State private var displayTurnID: String?
     @State private var currentTitle = GuideView.newConversationTitle
     @State private var examples: [String] = GuideView.freshExamples()
     @State private var suggestions: HomeSuggestions?
@@ -934,10 +935,20 @@ struct GuideView: View {
 
     private static let amendThinkingStep = "Updating your request…"
 
+    private func confirmStoppedDisplay() {
+        guard let turnID = displayTurnID else { return }
+        displayTurnID = nil
+        agentService.confirmDisplay(
+            sessionID: currentSessionID, turnID: turnID,
+            productIDs: latestAssistantMessage?.products.map(\.id) ?? []
+        )
+    }
+
     /// 取消当前回合并保留用户已经看到的内容。断开连接后，后端会关闭 LLM 流并记录半截回合。
     /// isAmending：用户是在改需求。还没内容的回答直接去掉，有内容的标明新结果在下面。
     private func stopGeneration(isAmending: Bool = false) {
         guard isAssistantStreaming else { return }
+        confirmStoppedDisplay()
         activeAgentTask?.cancel()
         activeAgentTask = nil
         guard let index = messages.lastIndex(where: { $0.sender == .ai }) else { return }
@@ -1120,6 +1131,7 @@ struct GuideView: View {
             } catch {
                 // 用户点了停止：界面已由 stopGeneration 收尾，不算失败也不重试
                 if Task.isCancelled { return }
+                confirmStoppedDisplay()
                 lastError = error
                 attempt += 1
                 let hasProducts = latestAssistantMessage?.products.isEmpty == false
@@ -1182,6 +1194,8 @@ struct GuideView: View {
             for try await event in agentService.streamResponse(for: request) {
                 try Task.checkCancellation()
                 switch event.type {
+                case .turnStarted:
+                    displayTurnID = event.traceID
                 case .status:
                     if let status = event.status {
                         statusText = status.message.isEmpty ? statusText : status.message
@@ -1409,6 +1423,7 @@ struct GuideView: View {
                     }
 
                 case .done:
+                    displayTurnID = nil
                     if hasStructuredStream {
                         finishStructuredStream(
                             query: query,
@@ -1442,6 +1457,8 @@ struct GuideView: View {
             // 被取消时 for-await 会正常退出，不能走下面"没收到 done"的兜底
             try Task.checkCancellation()
 
+            // A truncated SSE response must not reveal the remaining hydrated products.
+            if displayTurnID != nil { throw RESTServiceError.invalidResponse }
             // 流正常结束但未收到 done 时的兜底
             if let index = messages.lastIndex(where: { $0.sender == .ai }),
                messages[index].state != .ready, messages[index].state != .failed {
