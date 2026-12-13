@@ -47,6 +47,8 @@ The default Amazon v2 snapshot contains 10,270 products and 61,708 simulated SKU
 
 [Agent turn lifecycle and recovery (中文)](docs/agent-turns.zh-CN.md)
 
+[Agent engineering roadmap · Harness, Runtime and Memory (中文)](docs/agent-engineering-roadmap.zh-CN.md)
+
 ```mermaid
 flowchart LR
     U["Text · voice · image"] --> IOS["SwiftUI iOS app"]

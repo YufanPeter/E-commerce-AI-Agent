@@ -47,6 +47,8 @@ CartPilot 是一款面向 iOS 的对话式智能导购。用户可以通过文�
 
 [Agent 回合管理、状态恢复与购物车事务](docs/agent-turns.zh-CN.md)
 
+[Agent 工程路线图 · Harness、Runtime 与 Memory](docs/agent-engineering-roadmap.zh-CN.md)
+
 ```mermaid
 flowchart LR
     U["文字 · 语音 · 图片"] --> IOS["SwiftUI iOS App"]
