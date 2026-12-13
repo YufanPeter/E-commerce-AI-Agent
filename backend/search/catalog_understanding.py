@@ -21,6 +21,7 @@ from catalog_config import AMAZON_CATEGORIES, PROFILE
 from i18n import en as english
 from llm.cache import Deduper
 from llm.client import get_client, get_model_id
+from search.retrieval_plan import MODES
 from search.llm_parser import _extract_tool_arguments, _coerce_float
 from search.query_understanding import ParsedQuery
 from store.attribute_rules import DESCRIPTION, TITLE, _DEVICES, extract_multi, wanted_values
@@ -332,6 +333,8 @@ def _tool_schema(vocabulary: CatalogVocabulary) -> dict[str, Any]:
                     "excluded_attributes": {**strings, "description": "Ingredients or properties the user rejects, as single nouns such as alcohol."},
                     "soft_terms": {**strings, "description": "Wanted properties that are preferences, not filters."},
                     "unavailable_terms": {**strings, "description": "The user's own words for a product type absent from the enum."},
+                    "retrieval_mode": {"type": "string", "enum": list(MODES),
+                        "description": "exact for named models, price only for explicit lowest price, scenario for a use case, reviews for customer experience, compatibility for device fit, hybrid for general browsing."},
                     "aspects": {"type": "array", "items": {"type": "string", "enum": list(vocabulary.aspects)}},
                     "use_cases": {"type": "array", "items": {"type": "string", "enum": list(vocabulary.use_cases)}},
                     "compatible_with": {**strings, "description": "Devices the product must work with, as the shopper wrote them."},
@@ -358,7 +361,7 @@ def _tool_schema(vocabulary: CatalogVocabulary) -> dict[str, Any]:
                     "category", "product_type", "brand_include", "brand_exclude", "category_exclude",
                     "product_type_exclude", "max_price", "min_price", "price_target", "excluded_attributes", "soft_terms",
                     "unavailable_terms", "needs_clarification", "aspects", "use_cases", "compatible_with",
-                    "search_text", "numeric_constraints", "withdrawn",
+                    "search_text", "numeric_constraints", "withdrawn", "retrieval_mode",
                 ],
                 "additionalProperties": False,
             },
@@ -440,6 +443,7 @@ def _from_model(query: str, args: dict[str, Any], vocabulary: CatalogVocabulary)
         needs_clarification=bool(args.get("needs_clarification")),
         unavailable_terms=unavailable if not product_type else [],
         excluded_attributes=excluded_attributes,
+        retrieval_mode=args.get("retrieval_mode") if args.get("retrieval_mode") in MODES else "auto",
         aspects=[value for value in args.get("aspects") or [] if value in vocabulary.aspects],
         use_cases=[value for value in args.get("use_cases") or [] if value in vocabulary.use_cases],
         compatible_with=[device for value in args.get("compatible_with") or [] for device in _devices_named(str(value))],

@@ -67,6 +67,7 @@ class ParsedQuery:
     instead_of: str | None = None
     # Rejected ingredients or properties, checked against catalog attributes after recall.
     excluded_attributes: list[str] = field(default_factory=list)
+    retrieval_mode: str = "auto"
     # Knowledge-graph signals; they only propose candidates, never filter.
     aspects: list[str] = field(default_factory=list)
     use_cases: list[str] = field(default_factory=list)

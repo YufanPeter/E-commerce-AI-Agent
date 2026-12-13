@@ -3,6 +3,7 @@ neo4j==5.28.8
 openai>=1.40.0
 python-dotenv>=1.0.0
 fastapi>=0.111.0
+pydantic>=2.7,<3
 uvicorn[standard]>=0.30.0
 httpx>=0.27
 pytest>=7.0

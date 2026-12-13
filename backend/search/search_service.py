@@ -115,11 +115,13 @@ class SearchResult:
     filtered_chunk_count: int            # 经 negative_ingredients 后置过滤剩余的 chunk 数
     # 本次检索实际用到的长期记忆，给话术和页面说明「为什么这样推荐」
     personalization: list[dict[str, Any]] = field(default_factory=list)
+    retrieval: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "parsed": self.parsed.to_dict(),
             "raw_chunk_count": self.raw_chunk_count,
+            "retrieval": self.retrieval,
             "filtered_chunk_count": self.filtered_chunk_count,
             "hits": [hit.to_dict() for hit in self.hits],
         }
