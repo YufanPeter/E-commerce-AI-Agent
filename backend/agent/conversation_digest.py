@@ -15,6 +15,7 @@ from typing import Any
 
 from agent.memory_service import _llm_pool, _local_day, llm_extract_enabled
 from agent.session import AgentSession
+from catalog_config import PROFILE
 from i18n import en as english
 from i18n import is_english
 from store.user_memory_store import UserMemoryStore
@@ -89,7 +90,7 @@ def update_digest(store: UserMemoryStore, session: AgentSession) -> None:
     except Exception:  # noqa: BLE001 - memory must not break the conversation
         logger.exception("Updating the conversation digest failed")
         return
-    if llm_extract_enabled():
+    if PROFILE.capabilities.llm_memory and llm_extract_enabled():
         messages = [m.content for m in session.history if m.role == "user"][-12:]
         earlier = str(session.working_memory.get("session_summary") or "")
         _llm_pool.submit(_write_text, store, user_id, session.session_id, messages, earlier, facts, turns)

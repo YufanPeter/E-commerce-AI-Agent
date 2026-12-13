@@ -24,6 +24,8 @@ import json
 import logging
 from typing import Any
 
+from catalog_config import PROFILE
+
 logger = logging.getLogger(__name__)
 
 
@@ -101,7 +103,7 @@ def _llm_pick(
     failure returns an empty list. Rich candidate fields improve disambiguation.
     """
     text = (query or "").strip()
-    if not text or len(candidates) < 2:
+    if not PROFILE.capabilities.llm_target_resolution or not text or len(candidates) < 2:
         return []
 
     try:

@@ -56,6 +56,8 @@ _highlights_lock = threading.Lock()
 
 def warm_highlights(payload: Any, limit: int = 6) -> None:
     """Write "About this item" points for products just shown, so opening one is instant."""
+    if not PROFILE.capabilities.llm_copy:
+        return
     products = (payload or {}).get("products") if isinstance(payload, dict) else None
     for card in (products or [])[:limit]:
         product_id = card.get("product_id") or card.get("productID") if isinstance(card, dict) else None
@@ -211,6 +213,8 @@ def product_highlights(product_id: str) -> dict[str, Any]:
             status_code=404,
             detail=error_payload(code="PRODUCT_NOT_FOUND", message="Product not found", retryable=False),
         )
+    if not PROFILE.capabilities.llm_copy:
+        return {"highlights": []}
     return {"highlights": highlight_store.points_for(product_id, detail.title, detail.marketing_description)}
 
 

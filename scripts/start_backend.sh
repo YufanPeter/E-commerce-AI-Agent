@@ -17,7 +17,7 @@
 #
 # The script automatically:
 #   1. Locates or creates `.venv` and installs dependencies when needed.
-#   2. Checks that SQLite and Chroma storage are ready.
+#   2. Checks for the Amazon v2 catalog.
 #   3. Reports an occupied target port and exits.
 #   4. Starts Uvicorn and polls `/health` until the service is ready.
 
@@ -26,7 +26,7 @@ set -euo pipefail
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 BACKEND_RUNTIME="${BACKEND_RUNTIME:-venv}"
-export BACKEND_WARMUP="${BACKEND_WARMUP:-1}"
+export BACKEND_WARMUP="${BACKEND_WARMUP:-0}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -38,6 +38,9 @@ VENV_PY="${VENV_DIR}/bin/python"
 log()  { printf '\033[0;36m[start_backend]\033[0m %s\n' "$*"; }
 warn() { printf '\033[0;33m[start_backend]\033[0m %s\n' "$*"; }
 err()  { printf '\033[0;31m[start_backend]\033[0m %s\n' "$*" >&2; }
+
+export CARTPILOT_CATALOG=amazon
+cd "${REPO_ROOT}"
 
 if [ "${1:-}" = "--docker" ]; then
   BACKEND_RUNTIME="docker"
@@ -67,17 +70,18 @@ if [ "${BACKEND_RUNTIME}" = "docker" ]; then
     err "Docker Compose file not found: ${COMPOSE_FILE}"
     exit 1
   fi
+  if [ ! -f "${REPO_ROOT}/backend/storage/amazon/v2/catalog.sqlite3" ]; then
+    err "Docker requires backend/storage/amazon/v2/catalog.sqlite3. See backend/README.md."
+    exit 1
+  fi
   if [ ! -f "${REPO_ROOT}/.env" ]; then
-    warn "未找到 .env；compose 会继续启动，但 DEEPSEEK_API_KEY（对话）与 DASHSCOPE_API_KEY（向量）缺失时对话会失败。"
+    err "Missing .env. Configure credentials and NEO4J_PASSWORD before using Compose."
+    exit 1
   fi
-
+  export HOST_PORT="${HOST_PORT:-${PORT}}"
   log "Starting the backend with Docker Compose at http://${HOST}:${PORT}"
-  if [ "${PORT}" != "8000" ]; then
-    warn "The current Compose file maps 8000:8000; PORT=${PORT} affects only the health-check address."
-  fi
-
   if [ "${1:-}" = "-d" ] || [ "${1:-}" = "--detach" ]; then
-    docker compose -f "${COMPOSE_FILE}" up -d --build
+    docker compose --env-file "${REPO_ROOT}/.env" -f "${COMPOSE_FILE}" up -d --build
     wait_for_health "${HOST}" "${PORT}" || true
     exit 0
   fi
@@ -85,7 +89,7 @@ if [ "${BACKEND_RUNTIME}" = "docker" ]; then
   (
     wait_for_health "${HOST}" "${PORT}" || true
   ) &
-  exec docker compose -f "${COMPOSE_FILE}" up --build "$@"
+  exec docker compose --env-file "${REPO_ROOT}/.env" -f "${COMPOSE_FILE}" up --build "$@"
 fi
 
 # 1) venv ---------------------------------------------------------------------
@@ -104,16 +108,15 @@ else
 fi
 
 # 2) storage ------------------------------------------------------------------
-SQLITE_DB="${BACKEND_DIR}/storage/ecommerce_agent.sqlite3"
-CHROMA_DIR="${BACKEND_DIR}/storage/chroma"
-if [ ! -f "${SQLITE_DB}" ]; then
-  warn "SQLite product store not found: ${SQLITE_DB}"
-  warn "Build it first: cd backend && python -m store.import_product_data --reset && python -m store.import_image_manifest"
+export PYTHONPATH="${BACKEND_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+catalog_db="$("${VENV_PY}" -c 'from catalog_config import AMAZON_DB_PATH; print(AMAZON_DB_PATH)')"
+export CARTPILOT_AMAZON_DB="${catalog_db}"
+if [ ! -f "${CARTPILOT_AMAZON_DB}" ]; then
+  err "Missing ${CARTPILOT_AMAZON_DB}. Provide a prebuilt Amazon v2 catalog or build it first."
+  err "Offline build from amazon_dense_10k/: cd backend && ../.venv/bin/python -m store.import_amazon --skip-verification"
+  exit 1
 fi
-if [ ! -d "${CHROMA_DIR}" ]; then
-  warn "Chroma index not found: ${CHROMA_DIR}"
-  warn "Build it first: cd backend && python -m rag.build_chroma --reset"
-fi
+log "Amazon catalog: ${CARTPILOT_AMAZON_DB}"
 
 # 3) Port availability check ----------------------------------------------------
 if lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN >/dev/null 2>&1; then

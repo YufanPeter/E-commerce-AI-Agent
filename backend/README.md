@@ -4,13 +4,13 @@ This backend folder contains the local product store and RAG data layer for the 
 
 ## English Amazon catalog
 
-Run `bash scripts/start_amazon.sh` from the repository root after installing dependencies. On first run it imports `amazon_dense_10k/` into `backend/storage/amazon/catalog_en.sqlite3`, then starts the API in Amazon mode. The exporter data is kept as supplied. The importer normalizes the four top-level categories and uses the source USD price, not the export's converted CNY price.
+The default catalog is Amazon v2 (English, USD). Run `./scripts/start_backend.sh` from the project root. The API checks the schema before opening writable stores. `bash scripts/start_amazon.sh` remains an alias.
 
-The English path includes keyword search and category filters, explicit USD budgets and brand filters, conversational refinement, ordinal detail and comparisons, and simple saved English preferences. The API retains its current SSE and product payload contracts; snapshot items add `priceType: "reference"` and catalog provenance. There are no simulated SKUs or inventory in this database. The previous demo data remains available through the original startup commands.
+The database lives at `backend/storage/amazon/v2/catalog.sqlite3`. SKUs, inventory and checkout are simulated. The product API returns `priceType: "simulated"`. The SQLite file also holds sessions, carts, orders and memory. Keep it private and back it up before changing snapshots.
 
 The chat model reads each English turn: which tool to run and what it acts on (positions, cart action, quantity, size change, withdrawn conditions), plus the search text and filters. Without a model key, or with `CARTPILOT_AMAZON_LLM=0`, a first message runs a keyword search with rule-parsed filters and deterministic copy; follow-ups such as details, comparisons and cart actions ask the shopper to try again.
 
-Offline evaluations score this reading without running tools; see [Evaluations](#evaluations). To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Neither option changes the English lexical ranking baseline.
+Offline evaluations score this reading without running tools; see [Evaluations](#evaluations). To enable photo-to-English-query extraction, export `CARTPILOT_AMAZON_VISION=1` with a configured vision provider. Amazon photo search uses the extracted English description with the same text index; it does not use the demo image vectors. Vector recall is optional and uses the v2 Chroma index when available.
 
 The importer and `graph.build_graph` check every extracted attribute against its source text with the configured chat model, so building the catalog needs a model key. Rows that fail are kept in `attribute_rejections`, and results are cached in `attribute_verdicts.jsonl`. Pass `--off-peak` to wait for cheaper hours, or `--skip-verification` to the importer to publish rule-extracted attributes unchecked without a key.
 
@@ -20,7 +20,7 @@ The [Amazon labeling pilot](../docs/amazon-labels.md) builds evidence-backed cat
 
 ### Evaluations
 
-Run from `backend` with `CARTPILOT_CATALOG=amazon`. Each writes a JSON report with `--out`.
+Run from `backend` with the default catalog. Each writes a JSON report with `--out`.
 
 | Command | Scores | Paid calls |
 | --- | --- | --- |
@@ -46,101 +46,23 @@ source .venv/bin/activate
 pip install -r backend/requirements.txt
 ```
 
-## SQLite Product Store
+### Build and run
 
-The demo database (`backend/storage/ecommerce_agent.sqlite3`, or `CARTPILOT_DEMO_DB`) also keeps sessions, carts and memory. The test suite copies it to a temporary directory and points `CARTPILOT_DEMO_DB` at the copy, so running tests never writes to it.
+Use an existing v2 database or supply `amazon_dense_10k/` in the repository root. The dataset, generated SQLite database and Chroma indexes are excluded from Git. Choose one initial build from the repository root.
 
-Build or rebuild the local SQLite product store after product data changes:
+- Offline import with unchecked attributes: `(cd backend && python -m store.import_amazon --skip-verification)`.
+- Verified import and vector build with paid model calls: `bash scripts/build_amazon.sh`.
+- To add vectors to an existing v2 database, run `(cd backend && python -m rag.build_catalog_index)` with embedding credentials.
 
-```bash
-cd backend
-source ../.venv/bin/activate
-python -m store.import_product_data --reset
-python -m store.import_image_manifest
-```
+Start with `./scripts/start_backend.sh`. Export `CARTPILOT_AMAZON_DB` to select a different v2 SQLite file locally. The default index is its sibling `chroma/` directory. Use a separate directory per snapshot to keep indexes aligned.
 
-Generated SQLite files are written to `backend/storage/ecommerce_agent.sqlite3` and should not be committed.
+### Docker
 
-SQLite stores deterministic product facts and detail-page content:
+The image excludes local storage. Set `NEO4J_PASSWORD` in the root `.env` for local Compose interpolation, even when the graph profile is off. Local Compose mounts `backend/storage/amazon/v2/` read-write. Production Compose expects `storage/amazon/v2/catalog.sqlite3` beside the deployed Compose file, with optional sibling `chroma/`. Provision a clean catalog on the server before the first deploy. Deployment preserves server state and does not upload local user history.
 
-- `products`: product-level facts such as title, brand, category, base price, and image paths.
-- `product_skus`: SKU properties and SKU prices, the source of truth for budget filtering and cart pricing.
-- `product_descriptions`: marketing descriptions for detail pages and RAG evidence alignment.
-- `product_faqs`: one official FAQ row per source item, aligned with Chroma FAQ chunks by `product_id + source_index`.
-- `product_reviews`: one user review row per source item, aligned with Chroma review chunks by `product_id + source_index`.
-- `users` and `cart_items`: demo user and cart data.
-- `product_price_ranges`: a SQLite view for card price display and budget filtering by minimum SKU price.
+### Regression tests
 
-Inspect the product store locally:
-
-```bash
-python -m store.product_store candidates --category 服饰运动 --max-price 500 --limit 5
-python -m store.product_store detail p_beauty_010
-python -m store.product_store reviews p_beauty_010 --polarity negative
-```
-
-Runtime code should use `ProductStore` as the SQLite fact layer:
-
-```python
-from store.product_store import ProductStore
-
-store = ProductStore()
-candidates = store.find_candidates(category="服饰运动", max_price=500)
-detail = store.get_product_detail("p_beauty_010")
-```
-
-## Offline Index Build
-
-Build or rebuild the local Chroma collection after product data changes:
-
-```bash
-cd backend
-source ../.venv/bin/activate
-python -m rag.build_chroma --reset
-```
-
-Generated files are written to `backend/storage/chroma/` and should not be committed.
-
-The Chroma collection stores semantic evidence chunks only. Product prices, SKU fields, and image paths are kept in metadata for filtering/debugging, but the final source of truth should be a structured Product Store such as SQLite.
-
-## Runtime Retrieval
-
-User-facing APIs should create one long-running retriever instance at backend startup and reuse it for every request:
-
-```python
-from rag.retriever import ChromaRetriever
-
-retriever = ChromaRetriever()
-hits = retriever.search("适合油皮的洗面奶", top_k=5, where={"category": "美妆护肤"})
-```
-
-The runtime path should only embed the current user query and search the existing Chroma collection. It should not rebuild the index during a user request.
-
-## Local Inspection
-
-For development checks, query an existing Chroma collection without rebuilding it:
-
-```bash
-python -m rag.query_chroma "适合油皮的洗面奶" --repeat 3
-python -m rag.query_chroma "适合油皮的洗面奶" --where '{"category":"美妆护肤"}'
-```
-
-## Performance Notes
-
-`build_chroma` is an offline indexing command. It loads the embedding model and embeds every chunk, so it should not run during a user request.
-
-For product search APIs, keep a backend process alive and load the Chroma collection plus embedding model once at startup. The first query in a new process includes model cold-start cost; later queries reuse the loaded model and should be much faster.
-
-Local measurement on the current dataset:
-
-```text
-collection count: 1092 chunks
-process/model init: ~64.6s
-first query after init: ~0.16s
-warm query in same process: ~0.01s
-```
-
-User-facing APIs should therefore reuse a long-running `ChromaRetriever` instead of spawning `python -m rag.query_chroma` per request.
+Run `(cd backend && ../.venv/bin/python -m pytest -q)`. The Chinese regression suite builds an isolated temporary SQLite fixture from `data/`. The English API suite builds a separate Amazon fixture and starts a fresh process with no catalog selector. Neither suite requires a developer's demo database. The opt-in legacy live-model tests also require their own rebuilt demo vectors.
 
 ### English turn latency
 

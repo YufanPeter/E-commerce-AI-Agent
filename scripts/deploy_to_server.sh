@@ -98,7 +98,7 @@ scp "${SSH_OPTS[@]}" "${REPO_ROOT}/.env" "${REMOTE}:${REMOTE_DIR}/.env"
 if [ "${SKIP_BUILD}" != "1" ] && [ "${BUILD_ON_REMOTE}" = "1" ]; then
   log "Synchronizing source and building ${FULL_IMAGE} remotely..."
   rsync -az --delete \
-    --exclude '.git/' --exclude '.venv/' --exclude 'client/' --exclude 'docs/' \
+    --exclude 'backend/storage/' --exclude 'amazon_dense_10k/' --exclude '.git/' --exclude '.venv/' --exclude 'client/' --exclude 'docs/' \
     --exclude '__pycache__/' --exclude '.pytest_cache/' --exclude '.DS_Store' \
     -e "ssh -o StrictHostKeyChecking=no -i ${SSH_KEY}" \
     "${REPO_ROOT}/" "${REMOTE}:${REMOTE_DIR}/build-context/"
@@ -114,6 +114,7 @@ fi
 log "Starting containers..."
 ssh "${SSH_OPTS[@]}" "${REMOTE}" "set -eu
   cd '${REMOTE_DIR}'
+  test -s storage/amazon/v2/catalog.sqlite3 || { echo 'Missing server storage/amazon/v2/catalog.sqlite3' >&2; exit 1; }
   IMAGE_REF='${FULL_IMAGE}' docker compose -f '${COMPOSE_FILE}' up -d --remove-orphans
 "
 

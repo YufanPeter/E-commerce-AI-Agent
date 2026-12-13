@@ -17,7 +17,7 @@ from typing import Any
 import unicodedata
 from urllib.parse import urlsplit
 
-from catalog_config import AMAZON_CATEGORIES, AMAZON_DATA_DIR, AMAZON_DB_PATH
+from catalog_config import AMAZON_CATEGORIES, AMAZON_DATA_DIR, AMAZON_DB_PATH, AMAZON_SCHEMA_VERSION
 from store.attribute_rules import ATTRIBUTE_RULES_VERSION, extract_attributes
 from store.attribute_verification import VERIFIER_VERSION, AttributeVerifier, spending_guard, verify_catalog
 from store.import_product_data import DEFAULT_INIT_SQL, import_product, init_database, load_json
@@ -173,7 +173,7 @@ def build_amazon_catalog(
                               if row["attribute"] == "color" and (pid, row["value"]) in published]
                     _insert_skus(conn, product, nodes, colors, variant_rules)
                 build_info = {
-                    "schema_version": "amazon-catalog-v2",
+                    "schema_version": AMAZON_SCHEMA_VERSION,
                     "taxonomy_version": taxonomy["version"],
                     "attribute_rules_version": ATTRIBUTE_RULES_VERSION,
                     "attribute_verification": VERIFIER_VERSION if verifier is not None else "none",

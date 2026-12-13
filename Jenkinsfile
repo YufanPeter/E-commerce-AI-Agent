@@ -40,7 +40,7 @@ pipeline {
                         ? "${params.REGISTRY_HOST.trim()}/${params.REGISTRY_NAMESPACE.trim()}/${params.IMAGE_NAME.trim()}:${env.EFFECTIVE_TAG}"
                         : "${params.IMAGE_NAME.trim()}:${env.EFFECTIVE_TAG}"
                 }
-                stash name: 'source-tree', includes: '**/*', useDefaultExcludes: false
+                stash name: 'source-tree', includes: '**/*', excludes: 'backend/storage/**,amazon_dense_10k/**', useDefaultExcludes: false
             }
         }
 
@@ -80,7 +80,7 @@ pipeline {
                         echo "local docker build failed; falling back to remote ECS build" >&2
                         echo "remote-build" > build-mode.txt
                         rsync -az --delete \
-                            --exclude '.git/' --exclude '.venv/' --exclude 'client/' --exclude 'docs/' \
+                            --exclude 'backend/storage/' --exclude 'amazon_dense_10k/' --exclude '.git/' --exclude '.venv/' --exclude 'client/' --exclude 'docs/' \
                             --exclude '__pycache__/' --exclude '.pytest_cache/' \
                             "${WORKSPACE}/" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_DIR}/build-context/"
                         ssh -o StrictHostKeyChecking=no "${REMOTE_USER}@${REMOTE_HOST}" "set -eu
@@ -207,6 +207,7 @@ MIRROR
                                 echo 'missing ${REMOTE_DIR}/.env on target host' >&2
                                 exit 1
                             fi
+                            test -s storage/amazon/v2/catalog.sqlite3 || { echo 'Missing server storage/amazon/v2/catalog.sqlite3' >&2; exit 1; }
                             IMAGE_REF='${FULL_IMAGE}' docker compose -f '${COMPOSE_FILE}' up -d --remove-orphans
                             for i in \$(seq 1 30); do
                                 if curl -fsS --max-time 5 http://127.0.0.1:${DEPLOY_PORT}/health >/dev/null; then

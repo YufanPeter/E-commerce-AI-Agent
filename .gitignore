@@ -32,8 +32,7 @@ instance/
 *.sqlite3-shm
 *.sqlite3-wal
 *.db
-# backend/storage/
-/backend/storage/amazon/
+/backend/storage/
 /amazon_dense_10k/
 
 # Node / frontend if added later
