@@ -44,6 +44,7 @@ from i18n import is_english, t
 from store.cart_store import CartNotFoundError, CartStockError, CartStore, IdempotencyConflict
 from store.order_store import OrderStore
 from store.feedback_store import FeedbackStore
+from store import checkpoints
 from store.session_store import SessionConflict, SqliteSessionStore
 from store.user_memory_store import UserMemoryStore, UserPreference
 
@@ -534,7 +535,7 @@ def confirm_chat_display(req: DisplayConfirmation) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if applied:
-            _sessions.save(session)
+            _sessions.save(session, display_ack=True)
         return {"applied": applied, "revision": session.revision}
 
 
@@ -542,21 +543,27 @@ def confirm_chat_display(req: DisplayConfirmation) -> dict[str, Any]:
 def chat(req: ChatRequest, request_key: RequestKey = None) -> ChatResponse:
     if not req.query or not req.query.strip():
         raise HTTPException(status_code=400, detail="query 不能为空")
-    with _turn_gate.open(_sessions, req.session_id, req.query) as turn:
+    with _turn_gate.open(_sessions, checkpoints.session_id(req, request_key), req.query) as turn:
+        journal = checkpoints.Journal(turn, req, request_key)
+        if journal.replay:
+            journal.replay["trace"]["replayed"] = True
+            return ChatResponse(**journal.replay)
         memory_updates = _prepare_turn(turn, req, request_key)
         resp = _get_agent().handle_turn(req.query, turn.session)
         turn.result = resp.tool_result.to_dict()
-        _commit_turn(turn, req)
         if memory_updates:
             resp.trace["memory_updates"] = memory_updates
-        resp.trace.update(turn_id=turn.turn_id, revision=turn.session.revision)
-        return ChatResponse(
+        resp.trace.update(turn_id=turn.turn_id, revision=turn.session.revision+1)
+        response = ChatResponse(
             session_id=turn.session.session_id,
             decision=resp.decision.to_dict(),
             tool_result=turn.result,
             narrative=resp.narrative,
             trace=resp.trace,
         )
+        journal.response = response.model_dump()
+        _commit_turn(turn, req)
+        return response
 
 
 def _resolve_image(req: ChatRequest) -> str | None:
@@ -608,8 +615,21 @@ def chat_stream(req: ChatRequest, request: Request, request_key: RequestKey = No
     def _generator():
         # Acquire lazily: a stream closed before its first next() owns no lease.
         try:
-            with _turn_gate.open(_sessions, req.session_id, req.query or t("image.display")) as turn:
+            with _turn_gate.open(_sessions, checkpoints.session_id(req, request_key), req.query or t("image.display")) as turn:
                 session = turn.session
+                journal = checkpoints.Journal(turn, req, request_key)
+                if journal.replay:
+                    saved = journal.replay
+                    trace = saved["trace"]
+                    trace["replayed"] = True
+                    yield _format_sse("session", {"session_id":session.session_id,"turn_id":trace["turn_id"]})
+                    yield _format_sse("meta", {"decision":saved["decision"],"trace":trace})
+                    yield _format_sse("tool_result", saved["tool_result"])
+                    yield _format_sse("token", saved["narrative"])
+                    yield _format_sse("done", {"narrative":saved["narrative"],"trace":trace,
+                        "timings":trace.get("timings",{}),"turn_id":trace["turn_id"],"revision":trace["revision"]})
+                    return
+                decision = {}
                 meta = {"session_id": session.session_id, "turn_id": turn.turn_id}
                 if req.confirm_display:
                     meta["display_ack"] = True
@@ -630,6 +650,8 @@ def chat_stream(req: ChatRequest, request: Request, request_key: RequestKey = No
                         if ev["type"] == "done":
                             done = ev["data"] or {}
                             break
+                        if ev["type"] == "meta":
+                            decision = ev["data"].get("decision", {})
                         if ev["type"] == "tool_result":
                             turn.result = ev["data"] or {}
                             payload = turn.result.get("payload")
@@ -652,6 +674,10 @@ def chat_stream(req: ChatRequest, request: Request, request_key: RequestKey = No
                         _commit_turn(turn, req, status)
                 if done is None:
                     raise RuntimeError("Stream ended before completion")
+                if turn.result:
+                    journal.response = dict(session_id=session.session_id, decision=decision,
+                        tool_result=turn.result, narrative=done.get("narrative",""),
+                        trace={**(done.get("trace") or {}), "turn_id":turn.turn_id, "revision":session.revision+1})
                 _commit_turn(turn, req)
                 done.update(turn_id=turn.turn_id, revision=session.revision)
             for memory_event in memory_updates:

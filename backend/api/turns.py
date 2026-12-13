@@ -143,10 +143,12 @@ class SessionTurnGate:
                 for previous in lease.replay:
                     record_abandoned_turn(session, previous)
             turn = Turn(session, lease, self, store)
+            session.is_cancelled = lambda: lease.abandoned
             session.protect_write = turn.protect
             try:
                 yield turn
             finally:
+                session.is_cancelled = None
                 session.protect_write = None
         finally:
             self.finish(sid, lease)
