@@ -141,6 +141,21 @@ with patch("socket.socket.connect", side_effect=AssertionError("unexpected outbo
         body = "".join(stream.iter_text())
     assert "event: narrative" in body and "Thinking" in body and "event: done" in body
     assert "amz_B000000001" not in body and "amz_B000000002" in body
+
+    from search.strategy import Strategy
+    from search.search_service import get_search_service
+    service = get_search_service()
+    def cheapest(**kwargs):
+        return [h.brand for h in service.search("smartwatch", top_k_products=1,
+                strategy=Strategy("cheapest", **kwargs)).hits]
+    # The $8 band is not a watch. The price channel must survive a missing lexical hit.
+    with patch.object(service, "_lexical_ranking", return_value=["amz_B000000003"]):
+        assert cheapest() == ["Atlas"]
+        assert cheapest(required=("Summit",)) == ["Summit"]
+        assert cheapest(budget=24.99) == []
+        with service._store.connect() as conn:
+            conn.execute("UPDATE product_skus SET stock_qty=0 WHERE product_id='amz_B000000001'")
+        assert cheapest() == ["Summit"]
 """
     backend = Path(__file__).resolve().parents[2]
     env = {**os.environ, "PYTHONPATH": str(backend),

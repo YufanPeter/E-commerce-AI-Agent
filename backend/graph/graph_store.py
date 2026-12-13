@@ -28,9 +28,11 @@ class GraphQuery:
     use_cases: tuple[str, ...] = ()
     devices: tuple[str, ...] = ()
     labels: tuple[str, ...] = ()
+    features: tuple[str, ...] = ()
+    eligible_ids: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.aspects or self.use_cases or self.devices)
+        return bool(self.aspects or self.use_cases or self.devices or self.features)
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ def wanted_terms(query: GraphQuery) -> list[dict[str, Any]]:
         wanted.append({"key": f"aspect:{aspect}", "relation": "CRITICIZED_FOR", "weight": -1.0})
     for use_case in query.use_cases:
         wanted.append({"key": f"use_case:{use_case}", "relation": "SUITED_FOR_USE", "weight": 1.0})
+    for feature in query.features:
+        wanted.append({"key": f"feature:{feature}", "relation": "HAS_ATTRIBUTE", "weight": 1.0})
     for device in query.devices:
         wanted.append({"key": f"device:{device}", "relation": "COMPATIBLE_WITH", "weight": 3.0})
         if device.startswith("iphone_"):
@@ -79,9 +83,11 @@ _RECALL = """
 UNWIND $wanted AS want
 MATCH (e:Entity {key: want.key})<-[r]-(p:Product)
 WHERE type(r) = want.relation AND ($labels = [] OR p.label IN $labels)
+  AND ($eligible = [] OR p.id IN $eligible)
 WITH p, want.weight AS weight,
      {relation: type(r), value: e.name, source: r.source, quote: r.quote, soft: r.soft} AS claim
-WITH p, sum(weight) AS score, collect(CASE WHEN weight > 0 THEN claim END) AS claims
+ORDER BY weight ASC, claim.value
+WITH p, sum(weight) AS score, collect(claim) AS claims
 WHERE score > 0
 RETURN p.id AS id, score, claims[..$evidence] AS evidence
 ORDER BY score DESC, id
@@ -121,6 +127,10 @@ class Neo4jGraphStore:
         self._version_checked = expected_digest is None
         self._quiet_until = 0.0
 
+    @property
+    def unavailable(self) -> bool:
+        return time.monotonic() < self._quiet_until
+
     def _read(self, text: str, **parameters: Any) -> list[dict[str, Any]]:
         from neo4j import Query
 
@@ -154,7 +164,7 @@ class Neo4jGraphStore:
             return []
         return self._safely([], lambda: [
             GraphHit(row["id"], float(row["score"]), tuple(row["evidence"]))
-            for row in self._read(_RECALL, wanted=wanted_terms(query), labels=list(query.labels), evidence=_MAX_EVIDENCE, limit=limit)
+            for row in self._read(_RECALL, wanted=wanted_terms(query), labels=list(query.labels), eligible=list(query.eligible_ids), evidence=_MAX_EVIDENCE, limit=limit)
         ])
 
     def similar(self, product_id: str, limit: int) -> list[str]:

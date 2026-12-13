@@ -342,3 +342,78 @@ def test_cable_titles_that_lead_with_charger_are_still_cables(store):
 def test_naming_the_device_does_not_make_an_accessory_one(store):
     service = CatalogSearchService(store, FakeIndex(), FakeIndex(), reranker=FakeReranker([]))
     assert "B000000018" not in _ids(service.search("smartwatches"))  # "Watch Band for Smartwatch".
+
+
+def test_branch_plan_reaches_graph_reranker_and_trace(store, monkeypatch):
+    from search.retrieval_plan import RetrievalPlan
+    from search.strategy import Strategy
+
+    monkeypatch.setenv("USE_RERANK", "1")
+    graph = SimpleNamespace()
+    def recall(query, limit):
+        graph.query = query
+        claim = {"relation": "PRAISED_FOR", "value": "battery_life", "source": "r1", "quote": "lasted all day"}
+        return [GraphHit("amz_B000000002", 2, (claim,)), GraphHit("amz_B000000003", 8, (claim,))]
+    graph.recall = recall
+    reranker = RecordingReranker(["amz_B000000002"])
+    service = CatalogSearchService(store, FakeIndex(), FakeIndex(), reranker=reranker, graph=graph)
+    strategy = Strategy("fit", budget=50, retrieval=RetrievalPlan(
+        mode="reviews", aspects=["battery_life", "invented"], use_cases=["running"]))
+    result = service.search("smartwatches", strategy=strategy)
+    assert graph.query.aspects == ("battery_life",)
+    assert graph.query.use_cases == ("running",)
+    assert "amz_B000000003" not in graph.query.eligible_ids
+    assert "B000000003" not in _ids(result)
+    assert "lasted all day" in reranker.documents["amz_B000000002"]
+    assert result.retrieval["graph_retained"] == ["amz_B000000002"]
+
+
+def test_price_plan_skips_expensive_channels(store):
+    from search.strategy import Strategy
+
+    index = FakeIndex()
+    service = CatalogSearchService(store, index, index, graph=SimpleNamespace())
+    result = service.search("smartwatches", strategy=Strategy("cheapest"))
+    assert _ids(result)[0] == "B000000001"
+    assert not index.calls
+    assert result.retrieval["graph"] == "skipped"
+    assert result.retrieval["mode"] == "price"
+
+
+def test_pro_does_not_match_pro_max_even_with_graph_hits(store):
+    graph = SimpleNamespace(recall=lambda query, limit: [GraphHit("amz_B000000010", 10, ())])
+    service = CatalogSearchService(store, FakeIndex(), FakeIndex(), graph=graph)
+    result = service.search("iphone 15 pro phone case")
+    assert "B000000010" not in _ids(result)
+    assert "B000000013" not in _ids(result)
+    assert "B000000012" in _ids(result)
+
+
+def test_vector_channels_are_independent_and_graph_outage_is_visible(store):
+    review = FakeIndex([_chunk("B000000002", "user_review")])
+    graph = SimpleNamespace(recall=lambda query, limit: [], unavailable=True)
+    service = CatalogSearchService(store, FakeIndex(error=TimeoutError()), review, graph=graph)
+    result = service.search("comfort smartwatches")
+    assert result.retrieval["review_hits"] == 1
+    assert result.retrieval["graph"] == "unavailable"
+    assert result.hits
+
+
+def test_exact_model_code_is_not_a_fuzzy_prefix(store):
+    from search.query_understanding import ParsedQuery
+    from search.retrieval_plan import resolve
+
+    for code in ("M305", "M-305"):
+        parsed = ParsedQuery(original_query=f"Find Logitech {code}", retrieval_mode="exact")
+        pattern = resolve(parsed, None, CatalogSearchService(store, FakeIndex(), FakeIndex()).vocabulary).model_pattern()
+        assert pattern.search("Logitech M305 Silver")
+        assert not pattern.search("Logitech M3050")
+        assert not pattern.search("Logitech M305S")
+
+
+def test_graph_weight_and_score_affect_fusion():
+    from search.retrieval_plan import Policy
+
+    policy = Policy("scenario", None)
+    ranked = policy.fuse(["a"], [], [], [GraphHit("b", 1), GraphHit("c", 3)], [], {"a", "b", "c"})
+    assert ranked == ["c", "b", "a"]

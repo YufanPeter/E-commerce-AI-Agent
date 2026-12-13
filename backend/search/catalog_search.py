@@ -23,9 +23,11 @@ from rag.reranker import get_reranker
 from rag.retriever import RetrievedChunk
 from rag.vector_index import ChromaVectorIndex, Condition, VectorIndex
 from search.catalog_understanding import merge_turn, open_vocabulary, semantic_query, understand
-from search.lexical import BM25, rrf_fuse, tokenize
+from search.lexical import BM25, tokenize
+from search.retrieval_plan import graph_factor, resolve
 from search.query_understanding import ParsedQuery
 from search.search_service import ProductHit, SearchResult, _apply_profile_boost, _env_use_rerank
+from search.strategy import Strategy, matches_features
 from search.where_builder import build_filters
 from store.attribute_rules import WANTED_ATTRIBUTES
 from store.numeric_attributes import describe, numeric_attributes, satisfies
@@ -54,7 +56,7 @@ _DEVICE_MODEL = re.compile(r"^(?P<family>[a-z]+)_(?P<number>\d+)(?:_(?P<variant>
 # Product types shaped for one model: a case for the iPhone 14 does not fit an iPhone 15. A cable or
 # charger that lists some models usually works with others, so a mismatch there only ranks lower.
 _MODEL_SHAPED = re.compile(r"\bcases?\b|\bscreen protectors?\b|\blens protectors?\b|\bskins?\b", re.I)
-_NO_VARIANT = r"(?!\s*(?:pro|plus|max|mini)\b)"
+_NO_VARIANT = r"(?![\s-]*(?:pro|plus|max|mini)\b)"
 # The rest of a sentence that denies fit: "NOT fit iPhone 13 Mini (5.4"), iPhone 13 5G (6.1")".
 # A decimal point ("5.4") does not end the sentence.
 _DENIAL = re.compile(
@@ -215,7 +217,7 @@ class CatalogSearchService:
     def search(
         self, user_query: str, top_k_chunks: int = 50, top_k_products: int = 10,
         base: ParsedQuery | None = None, user_profile: dict[str, Any] | None = None,
-        parsed: ParsedQuery | None = None,
+        parsed: ParsedQuery | None = None, strategy: Strategy | None = None,
     ) -> SearchResult:
         query = user_query.strip()
         profile = user_profile or {}
@@ -234,18 +236,47 @@ class CatalogSearchService:
         if intent.unavailable_terms or intent.needs_clarification:
             return SearchResult(intent, [], 0, 0)
 
+        policy = resolve(intent, strategy, self._vocabulary)
+        intent = policy.intent
+        if policy.mode == "price" and not strategy:
+            strategy = Strategy("cheapest")
         eligible = self._eligible(intent)
-        lexical = self._lexical_ranking(tokens, eligible, intent)
+        model = policy.model_pattern()
+        if model:
+            eligible = {pid for pid in eligible if model.search(self._rows[self._position[pid]]["title"])}
+        # Apply stock, quantity and offer-level filters before a channel spends
+        # its candidate limit on unavailable products.
+        prices = self._available_prices(sorted(eligible), intent, strategy or Strategy("browse"))
+        eligible.intersection_update(prices)
+        lexical = self._lexical_ranking(tokens, eligible, intent) if policy.mode != "price" else []
         text = semantic_query(intent)
-        products, reviews = self._vector_recall(text, intent)
-        if self._is_weak_match(intent, products):
+        if strategy:
+            preferences = [] if strategy.bundle else list(strategy.preferences)
+            text = " ".join(dict.fromkeys([text, *preferences,
+                *(x.replace("_", " ") for x in intent.aspects + intent.use_cases)]))
+        graph_requested = bool(policy.weights[3] and (
+            intent.aspects or intent.use_cases or intent.compatible_with or intent.features
+        ))
+        graph_hits = self._graph_recall(intent, eligible) if graph_requested and eligible else []
+        if not graph_requested or not eligible:
+            graph_state = "skipped"
+        elif self.graph is None:
+            graph_state = "disabled"
+        elif getattr(self.graph, "unavailable", False):
+            graph_state = "unavailable"
+        else:
+            graph_state = "hit" if graph_hits else "empty"
+        products, reviews = self._vector_recall(text, intent) if policy.weights[1] and not model and eligible else ([], [])
+        if not any(h.product_id in eligible for h in graph_hits) and self._is_weak_match(intent, products):
             return SearchResult(replace(intent, unavailable_terms=[query]), [], 0, 0)
         evidence = self._review_evidence(reviews, eligible)
-        graph_hits = self._graph_recall(intent)
-        fused = rrf_fuse([
-            lexical, [c.product_id for c in products], list(evidence), [h.product_id for h in graph_hits],
-            self._confirmed_recall(eligible, intent),
-        ])
+        confirmed = self._confirmed_recall(eligible, intent)
+        fused = policy.fuse(lexical, [c.product_id for c in products], evidence,
+                            graph_hits, confirmed, eligible)
+        # Include the whole resolved leaf before truncating by relevance. Never
+        # extend an ambiguous query to unrelated cheap items in the entire store.
+        if model or (strategy and intent.sub_category):
+            fused.extend(sorted(eligible.difference(fused)))
         pool = [pid for pid in fused if pid in eligible and self._passes_title_check(pid, intent)]
         avoided = [str(term).casefold() for term in profile.get("avoid_terms") or []]
         avoid_signals = [
@@ -257,11 +288,52 @@ class CatalogSearchService:
 
         distances = {c.product_id: c.distance for c in products}
         claims = {h.product_id: h.evidence for h in graph_hits}
-        hits = self._ranked_hits(pool, text, distances, evidence, checks, claims)
+        graph_scores = {h.product_id: h.score for h in graph_hits}
+        hits = self._ranked_hits(pool, "" if policy.mode == "price" or model else text,
+                                 distances, evidence, checks, claims, graph_scores)
         # A product type names no category, but a remembered budget is kept per category.
         hits, signals = _apply_profile_boost(hits, replace(intent, category=intent.category or self._category_of(intent.sub_category)), profile)
+        if strategy:
+            hits = strategy.rank(hits, prices, top_k_products)
         hits = self._with_complaints(self._without_duplicates(hits)[:top_k_products], text)
-        return SearchResult(intent, hits, len(fused), len(pool), personalization=[*signals, *avoid_signals])
+        trace = {
+            "mode": policy.mode, "aspects": intent.aspects, "use_cases": intent.use_cases,
+            "model_scoped": bool(model), "graph": graph_state, "graph_hits": len(graph_hits),
+            "graph_retained": [h.product_id for h in hits if h.product_id in graph_scores],
+            "lexical_hits": len(lexical), "product_hits": len(products), "review_hits": len(evidence),
+            "confirmed_hits": len(confirmed), "candidate_count": len(pool),
+        }
+        return SearchResult(intent, hits, len(fused), len(pool), personalization=[*signals, *avoid_signals],
+                            retrieval=trace)
+
+    def _available_prices(self, pool, intent, strategy):
+        ceilings = [v for v in (intent.max_price, strategy.budget) if v is not None]
+        ceiling = min(ceilings, default=float("inf"))
+        prices = {}
+        with closing(self._store.connect()) as conn:
+            for start in range(0, len(pool), 500):
+                ids = pool[start:start + 500]
+                placeholders = ",".join("?" for _ in ids)
+                attributes = {}
+                if strategy.required or strategy.excluded:
+                    for pid, key, value in conn.execute(
+                        "SELECT product_id, attribute, value FROM product_attributes "
+                        f"WHERE status='observed' AND product_id IN ({placeholders}) ORDER BY attribute, value", ids,
+                    ):
+                        attributes.setdefault(pid, {}).setdefault(key, []).append(value)
+                for pid, price, properties in conn.execute(
+                    "SELECT product_id, price, properties_json FROM product_skus "
+                    "WHERE status='active' AND stock_qty >= ? AND price > 0 AND price BETWEEN ? AND ? "
+                    f"AND product_id IN ({placeholders})",
+                    (strategy.quantity, intent.min_price or 0, ceiling, *ids),
+                ):
+                    if strategy.required or strategy.excluded:
+                        row = self._rows[self._position[pid]]
+                        facts = f"{row['title']} {row['brand']} {attributes.get(pid, {})} {properties}"
+                        if not matches_features(facts, strategy.required, strategy.excluded):
+                            continue
+                    prices[pid] = min(price, prices.get(pid, price))
+        return prices
 
     def _category_of(self, product_type: str | None) -> str | None:
         """Top-level category of a leaf or group label."""
@@ -386,7 +458,10 @@ class CatalogSearchService:
     def _model_pattern(model: re.Match[str]) -> str:
         # "iPhone 14 Pro Max" needs that variant; plain "iPhone 14" must not be a Pro, Plus or Max.
         variant = model["variant"]
-        suffix = (r"\s*" + r"[\s-]*".join(map(re.escape, variant.split("_"))) + r"\b") if variant else _NO_VARIANT
+        suffix = _NO_VARIANT
+        if variant:
+            # A Pro listing must not match the prefix of Pro Max.
+            suffix = r"[\s-]*" + r"[\s-]*".join(map(re.escape, variant.split("_"))) + r"\b" + _NO_VARIANT
         return rf"(?<![\d.])\b{model['number']}\b(?!\.\d){suffix}"
 
     @classmethod
@@ -439,23 +514,30 @@ class CatalogSearchService:
         filters = self._vector_filters(intent)
         products: list[RetrievedChunk] = []
         reviews: list[RetrievedChunk] = []
-        try:
-            if self._product_index is not None:
+        if self._product_index is not None:
+            try:
                 products = self._product_index.search(text, _CHANNEL_SIZE, filters)
-            if self._review_index is not None and _env_review_recall():
+            except Exception as exc:
+                logger.warning("Product vector recall failed: %r", exc)
+        if intent.retrieval_mode not in {"exact", "compatibility"} and self._review_index is not None and _env_review_recall():
+            try:
                 reviews = self._review_index.search(
                     text, _CHANNEL_SIZE, [*filters, Condition("rating", "gte", _MIN_REVIEW_RATING)],
                 )
-        except Exception as exc:  # noqa: BLE001 - vector recall is optional
-            logger.warning("Vector recall failed, continuing with what was retrieved: %r", exc)
+            except Exception as exc:
+                logger.warning("Review vector recall failed: %r", exc)
         return products, reviews
 
-    def _graph_recall(self, intent: ParsedQuery) -> list[GraphHit]:
+    def _graph_recall(self, intent: ParsedQuery, eligible: set[str]) -> list[GraphHit]:
         if self.graph is None:
             return []
         labels = self._vocabulary.expand([intent.sub_category]) if intent.sub_category else []
         return self.graph.recall(
-            GraphQuery(tuple(intent.aspects), tuple(intent.use_cases), tuple(intent.compatible_with), tuple(labels)),
+            GraphQuery(
+                aspects=tuple(intent.aspects), use_cases=tuple(intent.use_cases),
+                devices=tuple(intent.compatible_with), labels=tuple(labels), features=tuple(intent.features),
+                eligible_ids=tuple(sorted(eligible)) if len(eligible) <= 500 else (),
+            ),
             _CHANNEL_SIZE,
         )
 
@@ -488,6 +570,7 @@ class CatalogSearchService:
 
     def _rerank_scores(
         self, text: str, pool: list[str], evidence: dict[str, list[RetrievedChunk]] | None = None,
+        claims: dict[str, tuple[dict[str, Any], ...]] | None = None,
     ) -> dict[str, float]:
         """Score the listing together with the reviews that matched the request.
 
@@ -502,6 +585,8 @@ class CatalogSearchService:
             body = f"{row['title']}\n{row['description']}"
             if any(reviews):
                 body += "\nCustomer reviews: " + " | ".join(review for review in reviews if review)
+            for claim in (claims or {}).get(product_id, ()):
+                body += f"\n{claim.get('relation')} {claim.get('value')}: {str(claim.get('quote', ''))[:200]}"
             documents.append(RetrievedChunk(product_id, body, {"product_id": product_id}, None))
         try:
             if self._reranker is None:
@@ -525,17 +610,19 @@ class CatalogSearchService:
     def _ranked_hits(
         self, pool: list[str], text: str, distances: dict[str, float | None],
         evidence: dict[str, list[RetrievedChunk]], checks: dict[str, dict[str, str] | None],
-        claims: dict[str, tuple[dict[str, Any], ...]],
+        claims: dict[str, tuple[dict[str, Any], ...]], graph_scores: dict[str, float],
     ) -> list[ProductHit]:
         # Confirmed products deeper in the fused list are reranked too, or they would all score zero.
         confirmed_later = [pid for pid in pool[_RERANK_POOL:] if _confirmed_count(checks[pid] or {})]
-        rerank = self._rerank_scores(text, pool[:_RERANK_POOL] + confirmed_later[:_RERANK_POOL], evidence)
+        rerank = self._rerank_scores(text, pool[:_RERANK_POOL] + confirmed_later[:_RERANK_POOL], evidence, claims)
         hits = []
         for rank, product_id in enumerate(pool, start=1):
             row = self._rows[self._position[product_id]]
             # Items beyond the rerank pool keep a fused score below every reranked item.
             base = rerank.get(product_id, 0.0 if rerank else 1.0 / (60 + rank))
             score = base * self._rating_prior(row) * _confirmation_factor(checks[product_id])
+            if rerank and product_id in graph_scores:
+                score *= graph_factor(graph_scores[product_id])
             hits.append(self._hit(row, score, distances.get(product_id), rerank.get(product_id), evidence.get(product_id, []), checks[product_id] or {}, claims.get(product_id, ())))
         hits.sort(key=lambda hit: hit.score, reverse=True)
         return hits
