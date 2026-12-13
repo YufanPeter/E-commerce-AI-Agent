@@ -884,7 +884,7 @@ struct GuideView: View {
                 thinkingSteps: [imageData != nil ? "Reading the photo…" : (isAmending ? Self.amendThinkingStep : "Thinking…")]
             ))
         }
-        runAgent(for: query, imageBase64: imageData?.base64EncodedString())
+        runAgent(for: userMessage)
     }
 
     // MARK: - 语音输入
@@ -1050,7 +1050,7 @@ struct GuideView: View {
     private func retryLast() {
         guard !isAssistantStreaming else { return }
         messages.removeAll { $0.canRetry }
-        let query = lastQuery.isEmpty ? "Search again" : lastQuery
+        guard let original = messages.last(where: { $0.sender == .user }) else { return }
         pendingAutoFollowWorkItem?.cancel()
         isAutoFollowEnabled = true
         shouldHoldLatestQuestionAnchor = false
@@ -1062,7 +1062,7 @@ struct GuideView: View {
             state: .understanding,
             thinkingSteps: ["Thinking…"]
         ))
-        runAgent(for: query)
+        runAgent(for: original)
     }
 
     private func canStartSend(query: String, imageData: Data?) -> Bool {
@@ -1112,32 +1112,41 @@ struct GuideView: View {
         return resized.jpegData(compressionQuality: 0.7)
     }
 
-    private func runAgent(for query: String, imageBase64: String? = nil) {
+    private func runAgent(for message: ChatMessage) {
+        // One durable user bubble = one logical operation, even after reopening the chat.
+        let request = AgentRequestPayload(
+            sessionID: currentSessionID, clientMessageID: message.id.uuidString,
+            text: message.text, imageBase64: message.localImageData?.base64EncodedString()
+        )
         activeAgentTask = Task { @MainActor in
-            await runAgentWithRetry(for: query, imageBase64: imageBase64)
+            await runAgentWithRetry(request)
         }
     }
 
-    private func runAgentWithRetry(for query: String, imageBase64: String? = nil) async {
+    private func runAgentWithRetry(_ request: AgentRequestPayload) async {
+        let query = request.text
         var attempt = 0
         var lastError: Error?
 
         while attempt < streamRetryMaxAttempts {
             do {
-                try await runAgentOnce(for: query, imageBase64: imageBase64, retryAttempt: attempt)
+                try Task.checkCancellation()
+                try await runAgentOnce(request)
                 persistCurrent()
                 await generateTitleIfNeeded()
                 return
             } catch {
                 // 用户点了停止：界面已由 stopGeneration 收尾，不算失败也不重试
                 if Task.isCancelled { return }
-                confirmStoppedDisplay()
+                // Automatic replay will deliver the original result. Only acknowledge
+                // a partial view when we actually keep it instead of replaying.
                 lastError = error
                 attempt += 1
                 let hasProducts = latestAssistantMessage?.products.isEmpty == false
                 let hasStructuredContent = latestAssistantMessage?.structuredContent != nil
 
                 if hasProducts || hasStructuredContent {
+                    confirmStoppedDisplay()
                     markFollowupGenerationFailed("Could not generate suggestions. Retrying…")
                     try? await Task.sleep(nanoseconds: retryDelay(for: attempt))
                     completeFollowupsFromCurrentMessage(query: query)
@@ -1159,11 +1168,9 @@ struct GuideView: View {
         persistCurrent()
     }
 
-    private func runAgentOnce(
-        for query: String,
-        imageBase64: String? = nil,
-        retryAttempt: Int
-    ) async throws {
+    private func runAgentOnce(_ request: AgentRequestPayload) async throws {
+            let query = request.text
+            let imageBase64 = request.imageBase64
             var narrative = ""
             var visibleNarrative = ""
             var isStructuredNarrative = false
@@ -1186,11 +1193,6 @@ struct GuideView: View {
             var lastCardRevealAt = Date.distantPast
             var lastFollowupRevealAt = Date.distantPast
 
-            let request = AgentRequestPayload(
-                sessionID: currentSessionID,
-                text: query,
-                imageBase64: imageBase64
-            )
             for try await event in agentService.streamResponse(for: request) {
                 try Task.checkCancellation()
                 switch event.type {
@@ -1706,19 +1708,13 @@ struct GuideView: View {
         products: [Product]
     ) async {
         if latestAssistantMessage?.products.isEmpty == false {
-            let stableOpening = latestAssistantMessage?.structuredContent?.opening
-                ?? searchingRecommendationOpening(for: "")
+            // The final answer can include a verified bundle total or comparison picks.
             updateLastAI(
                 text: rawText,
                 state: .ready,
                 products: nil,
-                structuredContent: StructuredContent(
-                    opening: stableOpening,
-                    items: content.items,
-                    followup: content.followup,
-                    summary: content.summary
-                ),
-                completionSummary: content.opening,
+                structuredContent: content,
+                completionSummary: nil,
                 isGeneratingFollowups: false,
                 followupError: nil
             )
@@ -2554,7 +2550,7 @@ struct MessageRow: View {
                     if let closingSummary {
                         // 结论单独放进浅灰底的小框，和上面的商品列表分开，一眼能找到"怎么选"
                         VStack(alignment: .leading, spacing: 6) {
-                            AIByline(title: "How to choose")
+                            AIByline(title: parsedStructuredContent?.picks?.isEmpty == false ? "Why this pick" : "How to choose")
                             Text(highlightingProductNames(closingSummary))
                                 .font(.subheadline)
                                 .foregroundStyle(AppTheme.textPrimary)

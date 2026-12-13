@@ -365,6 +365,16 @@ final class RESTProductService: ProductServicing {
         return await agentCartSnapshot(from: data)
     }
 
+    // Retry only transient transport failures, retaining the exact body and key.
+    private func sendCartWrite(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError where [.networkConnectionLost, .timedOut].contains(error.code) {
+            try Task.checkCancellation()
+            return try await session.data(for: request)
+        }
+    }
+
     func mutateAgentCart(_ mutation: CartMutationRequest) async throws -> CartSnapshotPayload {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("cart/mutate"))
         urlRequest.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
@@ -379,7 +389,7 @@ final class RESTProductService: ProductServicing {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: urlRequest)
+            (data, response) = try await sendCartWrite(urlRequest)
         } catch {
             throw RESTServiceError.connectionFailed
         }
@@ -410,7 +420,7 @@ final class RESTProductService: ProductServicing {
             "user_id": userID,
             "cart_item_ids": cartItemIDs,
         ] as [String: Any])
-        let (data, response) = try await session.data(for: urlRequest)
+        let (data, response) = try await sendCartWrite(urlRequest)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw RESTServiceError.invalidResponse
         }
@@ -864,11 +874,14 @@ final class RESTAgentService: AgentServicing {
         task.resume()
 
         do {
+            var receivedDone = false
             for try await raw in rawStream {
                 try Task.checkCancellation()
                 try await dispatch(event: raw.event, data: raw.data, continuation: continuation)
+                if raw.event == "done" { receivedDone = true }
             }
             try Task.checkCancellation()
+            guard receivedDone else { throw RESTServiceError.connectionFailed }
         } catch {
             task.cancel()
             urlSession.invalidateAndCancel()
