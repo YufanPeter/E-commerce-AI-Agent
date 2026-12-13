@@ -25,7 +25,8 @@ from i18n import is_english
 from catalog_config import PROFILE
 from search.query_decomposer import SubRequest, decompose_query
 from search.query_understanding import ParsedQuery, expand_sub_categories
-from search.catalog_search import _MODEL_SHAPED
+from search.catalog_search import _MODEL_SHAPED, CatalogSearchService
+from search.strategy import Strategy
 from search.search_service import ProductHit, SearchResult, SearchService
 from store.numeric_attributes import describe
 
@@ -300,6 +301,8 @@ class RecommendTool:
         slots: dict[str, Any],
     ) -> ToolResult:
         top_k = int(slots.get("top_k", DEFAULT_TOP_K))
+        if slots.get("runtime_branch"):
+            return self._run_single(query, session, top_k=top_k, base=None, strategy=slots.get("strategy"))
         remembered = slots.get("history_search")
         if remembered:
             # "Do you remember I searched for airpods": run that search again, as it was worded.
@@ -395,6 +398,7 @@ class RecommendTool:
             },
             "debug": {
                 "parsed": result.parsed.to_dict(),
+                "retrieval": getattr(result, "retrieval", {}),
                 "pool_size": len(result.hits),
                 "extracted_query": query,
             },
@@ -515,6 +519,7 @@ class RecommendTool:
             "contextual_search": plan.to_dict(),
             "debug": {
                 "parsed": result.parsed.to_dict(),
+                "retrieval": getattr(result, "retrieval", {}),
                 "raw_chunk_count": result.raw_chunk_count,
                 "filtered_chunk_count": result.filtered_chunk_count,
                 "target_query": plan.target_query,
@@ -671,13 +676,22 @@ class RecommendTool:
         exclude_seen: bool = False,
         exclude_ids: set[str] | None = None,
         diversify: bool | None = None,
+        strategy: Strategy | None = None,
     ) -> ToolResult:
         # 宽泛浏览（首轮、未承接 refine）时多召回一个候选池，便于做多样性筛选；
         # refine（base 非空）是聚焦的承接式追问，保持原样不打散。
         # "Something like X" also browses: five of X's own brand would hide the alternatives.
         want_diversity = diversify if diversify is not None else (base is None and parsed is None)
+        if not strategy and re.search(r"\b(?:cheapest|lowest price)\b|最便宜|最低价", query, re.I) and not re.search(r"\b(?:not|avoid|except)\b|不要|排除", query, re.I):
+            strategy = Strategy("cheapest")
+        if not isinstance(self._get_service(), CatalogSearchService):
+            strategy = None
+        if strategy:
+            want_diversity = False
         pool_k = top_k * _DIVERSITY_POOL_MULTIPLIER if want_diversity else top_k
         search_kwargs: dict[str, Any] = {"top_k_products": pool_k, "base": base}
+        if strategy:
+            search_kwargs["strategy"] = strategy
         if parsed is not None:
             search_kwargs["parsed"] = parsed
         seen = set(session.recall_seen()) if exclude_seen else set()
@@ -701,11 +715,13 @@ class RecommendTool:
         if not result.hits and isinstance(base, ParsedQuery) and not seen and parsed is None:
             result, relaxed = self._without_carried_conditions(query, session, base, result, search_kwargs)
         over_budget: float | None = None
-        if not result.hits and not seen and isinstance(result.parsed, ParsedQuery) and result.parsed.max_price:
+        if not strategy and not result.hits and not seen and isinstance(result.parsed, ParsedQuery) and result.parsed.max_price:
             result, over_budget = self._above_budget(query, session, result, search_kwargs)
 
         # Apply diversity only when the user did not specify a brand.
-        if want_diversity and not getattr(result.parsed, "brand_include", None):
+        if strategy or getattr(result.parsed, "retrieval_mode", None) == "price":
+            hits = result.hits[:top_k]
+        elif want_diversity and not getattr(result.parsed, "brand_include", None):
             caps: list[tuple[Callable[[ProductHit], str], int]] = [
                 (lambda h: _canonical_brand(h.brand), _MAX_PER_BRAND),
             ]
@@ -754,6 +770,7 @@ class RecommendTool:
             # debug 块给开发者排查用，前端可忽略
             "debug": {
                 "parsed": result.parsed.to_dict(),
+                "retrieval": getattr(result, "retrieval", {}),
                 "raw_chunk_count": result.raw_chunk_count,
                 "filtered_chunk_count": result.filtered_chunk_count,
                 "hits_full": [h.to_dict() for h in hits],
