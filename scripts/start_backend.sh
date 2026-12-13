@@ -26,7 +26,7 @@ set -euo pipefail
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8000}"
 BACKEND_RUNTIME="${BACKEND_RUNTIME:-venv}"
-export BACKEND_WARMUP="${BACKEND_WARMUP:-0}"
+export BACKEND_WARMUP="${BACKEND_WARMUP:-1}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
