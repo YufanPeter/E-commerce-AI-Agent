@@ -82,10 +82,6 @@ data/*.jsonl.gz
 data_amazon_*/
 backend/storage_amazon_*/
 
-# Eval reports: keep the baseline and final summaries, the rest can be regenerated
-backend/evals/reports/*
-!backend/evals/reports/baseline.md
-!backend/evals/reports/final_dev.md
-!backend/evals/reports/final_heldout.md
-!backend/evals/reports/narrative_before.json
-!backend/evals/reports/narrative_after.json
+# Generated evaluation outputs
+/backend/evals/reports/
+/backend/eval/reports/

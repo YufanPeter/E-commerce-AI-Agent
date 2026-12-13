@@ -26,7 +26,7 @@
 
 | 方向 | 已有实现 | 下一步要解决的问题 |
 | --- | --- | --- |
-| Harness | [检索、路由与一致性评测](../backend/eval/run_all.py)、[记忆抽取评测](../backend/evals/run_memory.py)、[留出集报告](../backend/evals/reports/final_heldout.md) | 用统一的任务 ID 串起多轮输入、模型与工具调用、状态变化和最终业务结果 |
+| Harness | [检索、路由与一致性评测](../backend/eval/run_all.py)、[记忆抽取评测](../backend/evals/run_memory.py)、[留出集召回评测](../backend/evals/run_recall.py) | 用统一的任务 ID 串起多轮输入、模型与工具调用、状态变化和最终业务结果 |
 | Runtime | [会话调度](../backend/api/turns.py)、[工具执行校验](../backend/agent/execution.py)、[中断恢复](../backend/agent/turn_state.py)、[购物车事务](../backend/store/cart_store.py) | 从回合级恢复扩展到步骤级恢复，验证客户端重试和多用户隔离 |
 | Memory | [购物任务](../backend/agent/session.py)、[偏好与行为记忆](../backend/agent/memory_service.py)、[会话摘要](../backend/agent/conversation_digest.py) | 追踪哪些记忆实际影响了决策，测量跨会话收益、误写和冲突处理 |
 
