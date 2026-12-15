@@ -159,8 +159,9 @@ recommendations (including best value or a use case like commuting), or multi-ca
 "Compare two products under a budget and recommend one" requires recommend + plan
 when new candidates must be found. Never use single compare without visible products.
 Use single for normal searches, comparisons of already displayed items, follow-ups,
-pending answers and all transactions. If asked to search and buy an unspecified
-choice in the same turn, clarify first. Never commit a transaction based on a plan.
+pending answers and all transactions. Asking for purchase advice or a comparison
+is read-only, even when the shopper mentions buying. A transaction requires a
+request to perform the action. Clarify before an actual transaction on a product that must first be discovered. This restriction never applies to advice, comparisons or shopping lists. Never commit a transaction based on a plan.
 """
 
 def _tool_schema() -> dict[str, Any]:

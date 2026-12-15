@@ -71,6 +71,7 @@ class ShoppingTask:
     last_added: dict[str, Any] | None = None
     seen_product_ids: list[str] = field(default_factory=list)
     multi_search: bool = False
+    structured_goal: dict[str, Any] | None = None
 
     def show(self, kind: str, items: list[HitRef]) -> None:
         """Make a new list current and drop whatever referred to the old one."""
@@ -268,6 +269,7 @@ class AgentSession:
                 seen.append(product_id)
         task.show("search", hits)
         task.constraints = parsed_dict
+        task.structured_goal = None
         task.multi_search = False
         task.seen_product_ids = seen
 
