@@ -72,6 +72,7 @@ def detail(pid, cat, price, stock=3):
 @pytest.fixture
 def shopping(monkeypatch):
     monkeypatch.setenv("CARTPILOT_RUNTIME_V2", "1")
+    monkeypatch.setenv("CARTPILOT_STRUCTURED_GOAL", "0")  # Legacy Plan model fixture
     agent = Agent()
     plan = make_plan()
     monkeypatch.setattr(
@@ -673,3 +674,18 @@ def test_failed_quality_audit_retrieves_again_before_publishing(shopping, monkey
     assert reply.trace["runtime"]["issues"][0]["code"] == "quality_gap"
     assert list(reply.tool_result.payload["citations"]) == ["c:graph:0"]
     assert [hit["product_id"] for hit in session.recall_hits()] == ["c", "b"]
+
+
+@pytest.mark.parametrize("question", [
+    "Compare two headphones and tell me which to buy",
+    "Find the best monitor for a future purchase",
+    "对比两款咖啡机，哪款值得下单？",
+])
+def test_advice_keeps_read_only_route(shopping, monkeypatch, question):
+    agent, _, _, _, plan = shopping
+    planner = Mock(return_value=plan)
+    monkeypatch.setattr("runtime.llm_planner.plan", planner)
+    selected = agent._plan(question, AgentSession(), {"timings": {}})
+    assert selected.runtime_plan is plan
+    assert selected.decision.tool == "recommend"
+    planner.assert_called_once()

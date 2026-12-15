@@ -281,6 +281,15 @@ def test_timeout_can_continue_without_request_key(tmp_path, monkeypatch, shoppin
         assert first["trace"]["runtime"]["status"] == "timeout"
     result = client.post("/chat", json={**BODY, "query": "继续"}).json()
     assert result["trace"]["runtime"]["status"] == "completed"
+    from eval.runtime_v4 import summarize
+
+    previous, resumed = first["trace"]["v4"], result["trace"]["v4"]
+    assert resumed["task_id"] == previous["task_id"]
+    assert resumed["attempt_id"] != previous["attempt_id"]
+    assert resumed["reused_nodes"] > 0
+    metrics = summarize([first, result])
+    assert metrics["completion_rate"] == 0.5
+    assert metrics["resume_completion_rate"] == 1
     assert calls["键盘"] == 1 and calls["鼠标"] == 1
 
 
@@ -291,3 +300,42 @@ def test_first_request_without_session_is_replayable(tmp_path, monkeypatch, shop
     other = client.post("/chat", json=body, headers=KEY).json()
     assert other["session_id"] == first["session_id"]
     assert other["trace"]["replayed"]
+
+
+@pytest.mark.parametrize("limit", ["node", "call"])
+@pytest.mark.parametrize("continue_message", [False, True])
+def test_budget_exhaustion_keeps_progress(tmp_path, monkeypatch, shopping, limit, continue_message):
+    from runtime.budget import current
+
+    agent, calls, revise, *_ = shopping
+    path = tmp_path / "budget.sqlite3"
+    client = reopen(path, monkeypatch, agent)
+    with monkeypatch.context() as limited:
+        if limit == "node":
+            limited.setenv("CARTPILOT_RUNTIME_NODES", "2")
+        else:
+            # Exercise the actual per-attempt counter without contacting a provider.
+            limited.setenv("CARTPILOT_RUNTIME_CALLS", "1")
+
+            def consume_calls(*args):
+                current().reserve("call")
+                current().reserve("call")
+
+            limited.setattr(revise, "side_effect", consume_calls)
+        first = client.post("/chat", json=BODY, headers=KEY).json()
+    before = first["trace"]["runtime"]
+    assert before["status"] == limit + "_budget"
+    assert "继续" in first["narrative"]
+    client = reopen(path, monkeypatch, agent)
+    if continue_message:
+        result = client.post("/chat", json={**BODY, "query": "继续"}).json()
+    else:
+        result = client.post("/chat", json=BODY, headers=KEY).json()
+    after = result["trace"]["runtime"]
+    assert after["status"] == "completed"
+    assert after["task_id"] == before["task_id"]
+    assert {"s0", "s1"} <= set(after["reused_nodes"])
+    assert calls["键盘"] == calls["鼠标"] == 1
+    replay = client.post("/chat", json=BODY, headers=KEY).json()
+    assert replay["trace"]["replayed"]
+    assert replay["trace"]["runtime"]["status"] == "completed"
