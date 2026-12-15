@@ -8,6 +8,7 @@ import re
 from contextlib import closing, contextmanager
 from uuid import uuid4
 
+from runtime.contracts import RESUMABLE_STATUSES
 from store.cart_store import IdempotencyConflict
 
 CONTINUE = re.compile(
@@ -208,13 +209,7 @@ class Journal:
         # Called inside the optimistic session/turn commit.
         self.verify(conn)
         runtime = ((self.response or {}).get("trace") or {}).get("runtime") or {}
-        retryable = runtime.get("status") in {
-            "timeout",
-            "deadline",
-            "tool_error",
-            "cancelled",
-            "model_unavailable",
-        }
+        retryable = runtime.get("status") in RESUMABLE_STATUSES
         if (
             status in ("completed", "replayed")
             and self.response is not None

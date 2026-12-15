@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
+from runtime.budget import Budget, current
 from runtime.contracts import Issue, Plan
 
 
@@ -20,13 +21,10 @@ class TaskState:
     issues: list = field(default_factory=list)
     patches: list = field(default_factory=list)
     journal: object | None = None
-    deadline: float = field(default_factory=lambda: monotonic() + 60)
+    budget: Budget = field(default_factory=lambda: current() or Budget())
 
     def remaining(self):
-        seconds = self.deadline - monotonic()
-        if seconds <= 0:
-            raise Issue("deadline")
-        return min(seconds, 15)
+        return self.budget.remaining()
 
     def invalidate(self, *roots):
         stale = set(roots)
@@ -52,10 +50,13 @@ def run_graph(state, execute, cancelled):
                 raise Issue("cancelled")
             state.remaining()
             for key, step in list(pending.items()):
-                if len(running) == 3:
+                # Drain already funded work before declining another dispatch.
+                # Otherwise a small budget can cancel the same first node on every resume.
+                if len(running) == 3 or (running and state.budget.nodes >= state.budget.max_nodes):
                     break
                 if not set(step.deps) <= state.outputs.keys():
                     continue
+                state.budget.reserve("node")
                 del pending[key]
                 inputs = {k: state.outputs[k] for k in step.deps}
                 state.attempts[key] = state.attempts.get(key, 0) + 1
