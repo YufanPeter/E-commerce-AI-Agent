@@ -344,7 +344,8 @@ def test_naming_the_device_does_not_make_an_accessory_one(store):
     assert "B000000018" not in _ids(service.search("smartwatches"))  # "Watch Band for Smartwatch".
 
 
-def test_branch_plan_reaches_graph_reranker_and_trace(store, monkeypatch):
+@pytest.mark.parametrize("structured", [False, True])
+def test_branch_plan_reaches_graph_reranker_and_trace(store, monkeypatch, structured):
     from search.retrieval_plan import RetrievalPlan
     from search.strategy import Strategy
 
@@ -359,6 +360,12 @@ def test_branch_plan_reaches_graph_reranker_and_trace(store, monkeypatch):
     service = CatalogSearchService(store, FakeIndex(), FakeIndex(), reranker=reranker, graph=graph)
     strategy = Strategy("fit", budget=50, retrieval=RetrievalPlan(
         mode="reviews", aspects=["battery_life", "invented"], use_cases=["running"]))
+    if structured:
+        from agent.tests.test_bound_plan import goal
+        from search.goal_query import strategy_for
+        target = goal(("Smartwatches",), currency="USD", objective="fit",
+                      total_budget=dict(source="explicit", max_minor=5000))
+        strategy = strategy_for(target, retrieval=strategy.retrieval)
     result = service.search("smartwatches", strategy=strategy)
     assert graph.query.aspects == ("battery_life",)
     assert graph.query.use_cases == ("running",)
@@ -417,3 +424,69 @@ def test_graph_weight_and_score_affect_fusion():
     policy = Policy("scenario", None)
     ranked = policy.fuse(["a"], [], [], [GraphHit("b", 1), GraphHit("c", 3)], [], {"a", "b", "c"})
     assert ranked == ["c", "b", "a"]
+
+
+@pytest.mark.parametrize("facts,feature,expected", [
+    ("128GB storage", "8 GB", False),
+    ("capacity 12.5 L", "2.5L", False),
+    ("capacity 12.5 L", "5 L", False),
+    ("6.1-inch screen", "6.1 inch", True),
+    ("wired keyboard", "red", False),
+    ("wireless", "wire", False),
+    ("USB-C, ６５Ｗ", "usb c", True),
+    ("USB-C, ６５Ｗ", "65 w", True),
+    ("轻薄黑色手机壳", "黑色", True),
+    ("30厘米", "3厘米", False),
+    ("12 oz bottle", "12oz", True),
+    ("water resistant", "waterproof", False),
+])
+def test_feature_boundaries(facts, feature, expected):
+    from search.strategy import matches_features
+
+    assert matches_features(facts, [feature], []) is expected
+    assert matches_features(facts, [], [feature]) is not expected
+
+
+@pytest.mark.parametrize("inclusive,expected", [(True, ["B000000002"]), (False, [])])
+def test_structured_filters_survive_rewrite(store, inclusive, expected):
+    from agent.tests.test_bound_plan import goal
+    from search.goal_query import strategy_for
+
+    target = goal(currency="USD", items=[dict(
+        category="Smartwatches", quantity=1, source="explicit",
+        conditions=[dict(field="brand", operator="exclude", values=["Atlas"], source="explicit")],
+        unit_price=dict(max_minor=4200, max_inclusive=inclusive, source="explicit"),
+    )])
+    service = CatalogSearchService(store, FakeIndex(), FakeIndex(), reranker=FakeReranker([]))
+    assert _ids(service.search("Atlas phone case", strategy=strategy_for(target))) == expected
+
+
+def test_structured_direct_and_pagination(store, monkeypatch):
+    from unittest.mock import Mock
+    from agent import orchestrator
+    from agent.intent_router import IntentDecision
+    from agent.session import AgentSession
+    from agent.tests.test_bound_plan import goal
+    from agent.tools.recommend import RecommendTool
+    from catalog_config import _amazon_profile
+
+    service = CatalogSearchService(store, FakeIndex(), FakeIndex(), reranker=FakeReranker([]))
+    target = goal(("Smartwatches",), currency="USD", expected_output=dict(
+        selection=False, comparison=False, explanation=False, alternatives=1
+    ), total_budget=dict(source="explicit", max_minor=6500, max_inclusive=False))
+    reader = Mock(return_value=target)
+    monkeypatch.setattr(orchestrator, "PROFILE", _amazon_profile())
+    monkeypatch.setattr(orchestrator.llm_planner, "read_goal", reader)
+    monkeypatch.setattr(orchestrator, "route", lambda q, s: IntentDecision("recommend", q, "high", ""))
+    monkeypatch.setenv("CARTPILOT_RUNTIME_V2", "1")
+    monkeypatch.setenv("CARTPILOT_STRUCTURED_GOAL", "1")
+    agent = orchestrator.Agent()
+    agent._tools["recommend"] = RecommendTool(service, product_store=store)
+    session = AgentSession()
+    for query, prices in [("Find the cheapest smartwatch under $65", [25]),
+                          ("Show me more", [42]), ("Show me more", [])]:
+        result = agent.handle_turn(query, session)
+        assert result.trace["mode"] == "goal_search"
+        assert [p["price"] for p in result.tool_result.payload["products"]] == prices
+        assert session.task.structured_goal == target.model_dump(mode="json")
+    assert reader.call_count == 1
