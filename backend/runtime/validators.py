@@ -6,6 +6,7 @@ from functools import lru_cache
 from graphlib import CycleError, TopologicalSorter
 
 from runtime.contracts import Issue, Plan
+from runtime.goal_binding import project
 
 
 def check(ok, code, **facts):
@@ -68,6 +69,61 @@ def validate_plan(plan: Plan, query: str, currency: str):
         or (n > 1 and g.count == 1 and g.objective != "compare"),
         "bad_count",
     )
+    if g.structured is not None:
+        check(g == project(g.structured), "goal_changed")
+        reviews = g.structured.expected_output.evidence in ("reviews", "both")
+    else:
+        reviews = _validate_legacy_request(g, query, currency)
+    nodes = {s.id: s for s in plan.steps}
+    check(len(nodes) == len(plan.steps), "duplicate_node")
+    for s in plan.steps:
+        check(
+            len(set(s.deps)) == len(s.deps) and set(s.deps) <= nodes.keys(),
+            "bad_dependency",
+        )
+    try:
+        list(TopologicalSorter({s.id: s.deps for s in plan.steps}).static_order())
+    except CycleError:
+        raise Issue("cycle") from None
+    # Validate the entire graph, including otherwise unreachable branches.
+    searches = {}
+    details = {}
+    evidence = {}
+    joins = []
+    picks = []
+    for s in plan.steps:
+        if s.op in ("search", "details", "evidence"):
+            check(s.item is not None and s.item < n, "bad_item")
+            group = {"search": searches, "details": details, "evidence": evidence}[s.op]
+            check(s.item not in group, "duplicate_branch")
+            group[s.item] = s.id
+        else:
+            (picks if s.op == "select" else joins).append(s)
+    check(len(searches) == len(details) == n, "missing_branch")
+    for idx in range(n):
+        s = nodes[searches[idx]]
+        check(not s.deps and s.query.strip() and s.top_k >= g.count, "invalid_search")
+        check(nodes[details[idx]].deps == [s.id], "invalid_details")
+        if idx in evidence:
+            check(nodes[evidence[idx]].deps == [details[idx]], "invalid_evidence")
+    if reviews:
+        check(len(evidence) == n, "missing_evidence")
+    check(
+        len(joins) == 1
+        and joins[0].op == ("bundle" if n > 1 else "compare")
+        and set(joins[0].deps) == set(details.values()) | set(evidence.values()),
+        "invalid_join",
+    )
+    check(
+        len(picks) == int(g.objective != "compare")
+        and all(p.deps == [joins[0].id] for p in picks),
+        "invalid_selection",
+    )
+
+
+def _validate_legacy_request(g, query, currency):
+    # Only plans created before structured goals use the original text checks.
+    n = len(g.items)
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", query.lower())
     check(
         not (
@@ -127,48 +183,4 @@ def validate_plan(plan: Plan, query: str, currency: str):
         check(g.objective != "compare", "recommendation_requires_select")
     if re.search(r"不要.*最便宜|not the cheapest", text):
         check(g.objective != "cheapest", "negated_pick")
-    nodes = {s.id: s for s in plan.steps}
-    check(len(nodes) == len(plan.steps), "duplicate_node")
-    for s in plan.steps:
-        check(
-            len(set(s.deps)) == len(s.deps) and set(s.deps) <= nodes.keys(),
-            "bad_dependency",
-        )
-    try:
-        list(TopologicalSorter({s.id: s.deps for s in plan.steps}).static_order())
-    except CycleError:
-        raise Issue("cycle") from None
-    # Validate the entire graph, including otherwise unreachable branches.
-    searches = {}
-    details = {}
-    evidence = {}
-    joins = []
-    picks = []
-    for s in plan.steps:
-        if s.op in ("search", "details", "evidence"):
-            check(s.item is not None and s.item < n, "bad_item")
-            group = {"search": searches, "details": details, "evidence": evidence}[s.op]
-            check(s.item not in group, "duplicate_branch")
-            group[s.item] = s.id
-        else:
-            (picks if s.op == "select" else joins).append(s)
-    check(len(searches) == len(details) == n, "missing_branch")
-    for idx in range(n):
-        s = nodes[searches[idx]]
-        check(not s.deps and s.query.strip() and s.top_k >= g.count, "invalid_search")
-        check(nodes[details[idx]].deps == [s.id], "invalid_details")
-        if idx in evidence:
-            check(nodes[evidence[idx]].deps == [details[idx]], "invalid_evidence")
-    if re.search(r"reviews?|评价|评论", text):
-        check(len(evidence) == n, "missing_evidence")
-    check(
-        len(joins) == 1
-        and joins[0].op == ("bundle" if n > 1 else "compare")
-        and set(joins[0].deps) == set(details.values()) | set(evidence.values()),
-        "invalid_join",
-    )
-    check(
-        len(picks) == int(g.objective != "compare")
-        and all(p.deps == [joins[0].id] for p in picks),
-        "invalid_selection",
-    )
+    return bool(re.search(r"reviews?|评价|评论", text))

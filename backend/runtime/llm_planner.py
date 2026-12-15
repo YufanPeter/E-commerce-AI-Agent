@@ -1,6 +1,7 @@
 """Only structured model outputs cross the runtime boundary."""
 
 import json
+import os
 import re
 from functools import lru_cache
 from time import monotonic
@@ -9,7 +10,9 @@ from pydantic import ValidationError
 
 from catalog_config import PROFILE
 from llm.client import get_client, get_model_id
-from runtime.contracts import Issue, Patch, Pick, Plan
+from runtime.budget import current
+from runtime.contracts import BATCH_SIZE, Issue, Patch, Pick, Plan, Step, StepGraph
+from runtime.goal_binding import project
 from runtime.validators import minor, validate_plan
 
 PLAN = """Plan a read-only shopping task. Original user constraints override paraphrases.
@@ -24,7 +27,9 @@ Use cheapest for explicit minimum, value for quality relative to price, fit for 
 Put the user stated priorities first. Translate use cases to 2-4 short searchable soft preferences in catalog language
 (e.g. train commute -> noise cancellation, portable, comfort). Never make inferred
 preferences mandatory. For value, price and ratings are scored automatically.
-Use the product noun and explicit hard filters in each query. Do not split a
+"""
+
+STEPS = """Use the product noun and explicit hard filters in each query. Do not split a
 shared budget into arbitrary price caps. Keep category free of brands and features.
 For each search set retrieval with mode, aspects and use_cases, using only graph_terms
 from the input. Put the scenario and review criteria here even if absent from the short
@@ -46,12 +51,23 @@ EXACTLY ONE search and ONE details, never one per product. Example single catego
 Include evidence for use-case recommendations or when reviews are requested."""
 
 
+BOUND_PLAN = """Generate only the DAG steps for the supplied immutable structured_goal.
+Use the listed items in order, including inferred items. The required join and
+selection flags are authoritative. Never invent price caps or treat a preferred
+price as a filter. Preserve all explicit requirements in the corresponding search.
+Use the catalog language for queries. Include evidence when require_reviews is true.
+""" + STEPS
+
+
 def enabled():
     return PROFILE.capabilities.llm_routing
 
 
 def ask(schema, instruction, data, timeout=15):
     name = schema.__name__.lower()
+    budget = current()
+    if budget:
+        timeout = min(timeout, budget.reserve("call"))
     try:
         response = get_client().chat.completions.create(
             model=get_model_id(role="fast"),
@@ -72,13 +88,17 @@ def ask(schema, instruction, data, timeout=15):
             ],
             tool_choice={"type": "function", "function": {"name": name}},
         )
+        if budget:
+            budget.record(response)
+            budget.remaining()
         call = response.choices[0].message.tool_calls[0].function
         if call.name != name:
             raise Issue("invalid_function")
         return schema.model_validate_json(call.arguments)
     except ValidationError as exc:
         raise Issue(
-            "invalid_schema", fields=[list(x["loc"]) for x in exc.errors()[:5]]
+            "invalid_schema", fields=[list(x["loc"]) for x in exc.errors()[:5]],
+            problems=[x["msg"][:180] for x in exc.errors()[:5]]
         ) from exc
     except Issue:
         raise
@@ -127,6 +147,106 @@ def graph_terms():
 
 
 def plan(query, decision, session, trace):
+    if os.getenv("CARTPILOT_STRUCTURED_GOAL", "1") != "0":
+        return _bound_plan(query, session, trace)
+    return _legacy_plan(query, decision, session, trace)
+
+
+def read_goal(query, session, trace):
+    from runtime.structured_goal import StructuredGoal
+    saved = session.task.structured_goal
+    previous = StructuredGoal.model_validate_json(json.dumps(saved)) if saved else None
+    from agent.goal_understanding import understand_goal
+
+    start = monotonic()
+    try:
+        source = understand_goal(
+            query, previous, trace=trace.setdefault("understanding", {}),
+            context={
+                "filters": session.recall_parsed() or {},
+                "visible": [x["title"] for x in session.recall_hits()[:5]],
+            },
+        )
+    finally:
+        trace["timings"]["understanding_ms"] = round((monotonic() - start) * 1000, 2)
+    if PROFILE.search_backend == "catalog" and not source.needs_clarification:
+        from runtime.validators import _taxonomy
+        from search.goal_query import missing_compatibility
+        category = missing_compatibility(source, _taxonomy())
+        if category:
+            question = (f"请确认适配 {category} 的设备品牌和完整型号。"
+                        if re.search(r"[一-鿿]", query) else
+                        f"Which device brand and exact model should the {category} fit?")
+            source = source.model_copy(update={"clarification_questions": (question,)})
+    trace["structured_goal"] = source.model_dump(mode="json")
+    if source.currency != PROFILE.currency:
+        raise Issue("wrong_currency")
+    if source.needs_clarification:
+        raise Issue("goal_clarification")
+    return source
+
+
+def _bound_plan(query, session, trace):
+    return plan_goal(read_goal(query, session, trace), trace)
+
+
+def plan_goal(source, trace):
+    goal = project(source)
+    n = len(source.items)
+    if n <= BATCH_SIZE:
+        return _steps(source, goal, trace)
+
+    # Balance groups so each local graph is a bundle, never a one-item comparison.
+    groups = (n + BATCH_SIZE - 1) // BATCH_SIZE
+    steps, parents = [], []
+    trace["planning_batches"] = []
+    for group in range(groups):
+        start, stop = group * n // groups, (group + 1) * n // groups
+        items = source.items[start:stop]
+        trace["planning_batches"].append([i.category for i in items])
+        partial = source.model_copy(update={"items": items})
+        local = _steps(partial, project(partial), trace)
+        ids = {s.id: f"b{group}n{k}" for k, s in enumerate(local.steps)}
+        for step in local.steps:
+            if step.op in ("bundle", "select"):
+                continue
+            key = ids[step.id]
+            steps.append(step.model_copy(update={
+                "id": key, "deps": [ids[d] for d in step.deps], "item": start + step.item,
+            }))
+            if step.op in ("details", "evidence"):
+                parents.append(key)
+    # No local choice is committed. All branches compete under one shared cap.
+    steps.extend([Step(id="bundle", op="bundle", deps=parents),
+                  Step(id="select", op="select", deps=["bundle"])])
+    result = Plan(goal=goal, steps=steps)
+    validate_plan(result, "", PROFILE.currency)
+    return result
+
+
+def _steps(source, goal, trace):
+    data = {
+        "structured_goal": source.model_dump(mode="json"),
+        "join": "bundle" if len(goal.items) > 1 else "compare",
+        "select": goal.objective != "compare",
+        "require_reviews": source.expected_output.evidence in ("reviews", "both"),
+        "graph_terms": graph_terms(),
+    }
+    for attempt in range(2):
+        try:
+            graph = ask(StepGraph, BOUND_PLAN, data)
+            data["previous_steps"] = graph.model_dump()["steps"]
+            result = Plan(goal=goal, steps=graph.steps)
+            validate_plan(result, "", PROFILE.currency)
+            return result
+        except Issue as exc:
+            trace.setdefault("plan_errors", []).append(exc.code)
+            if attempt or exc.code in {"model_unavailable", "call_budget", "deadline"}:
+                raise
+            data["fix"] = {"code": exc.code, **exc.facts}
+
+
+def _legacy_plan(query, decision, session, trace):
     data = {
         "original": query,
         "graph_terms": graph_terms(),
@@ -137,13 +257,15 @@ def plan(query, decision, session, trace):
     }
     for attempt in range(2):
         try:
-            result = normalize(ask(Plan, PLAN, data))
+            result = normalize(ask(Plan, PLAN + STEPS, data))
+            if result.goal.structured is not None:
+                raise Issue("unexpected_structured_goal")
             data["previous_plan"] = result.model_dump()
             validate_plan(result, query, PROFILE.currency)
             return result
         except Issue as exc:
             trace.setdefault("plan_errors", []).append(exc.code)
-            if attempt or exc.code == "model_unavailable":
+            if attempt or exc.code in {"model_unavailable", "call_budget", "deadline"}:
                 raise
             data["fix"] = {"code": exc.code, **exc.facts}
 

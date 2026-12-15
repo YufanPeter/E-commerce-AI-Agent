@@ -3,12 +3,12 @@
 from pydantic import Field
 
 from runtime import llm_planner
-from runtime.contracts import Contract, Issue
+from runtime.contracts import MAX_ITEMS, Contract, Issue
 
 
 class Verdict(Contract):
     supported: bool
-    item: int = Field(ge=0, le=3)
+    item: int = Field(ge=0, lt=MAX_ITEMS)
     gap: str = Field(max_length=180)
 
 

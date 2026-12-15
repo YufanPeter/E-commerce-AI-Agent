@@ -5,9 +5,11 @@ from dataclasses import dataclass, field
 from agent.execution import draft_session
 from runtime import llm_planner
 from runtime.bundle import Candidate, combinations, eligible, validate_selection
+from runtime.goal_binding import offer_allowed, within
 from runtime.quality import validate_fit
 from runtime.ranking import graph_facts, rank_offers, review_passages
 from runtime.validators import category_ok, check, limit, minor
+from search.goal_query import strategy_for
 from search.strategy import Strategy
 
 
@@ -50,16 +52,16 @@ class Nodes:
         session = draft_session(self.draft)
         item = self.goal.items[step.item]
         cap = limit(self.goal)
-        strategy = Strategy(
-            self.goal.objective,
-            item.quantity,
-            tuple(self.goal.preferences),
-            (cap // item.quantity) / 100 if cap is not None else None,
-            bundle=len(self.goal.items) > 1,
-            required=tuple(item.required),
-            excluded=tuple(item.excluded),
-            retrieval=step.retrieval,
-        )
+        request = self.goal.structured
+        if request:
+            strategy = strategy_for(request, step.item, step.retrieval)
+        else:
+            strategy = Strategy(
+                self.goal.objective, item.quantity, tuple(self.goal.preferences),
+                (cap // item.quantity) / 100 if cap is not None else None,
+                bundle=len(self.goal.items) > 1, required=tuple(item.required),
+                excluded=tuple(item.excluded), retrieval=step.retrieval,
+            )
         result = self.tools["recommend"].run(
             step.query,
             session,
@@ -67,6 +69,8 @@ class Nodes:
         )
         data = result.payload
         summary = data.get("summary") or {}
+        if request and summary.get("unavailable_terms"):
+            check(False, "unavailable_category", item=step.item, category=item.category)
         check(
             not data.get("error")
             and not data.get("groups")
@@ -112,6 +116,10 @@ class Nodes:
                 for s in detail.skus
                 if eligible(item, detail, s)
                 and s.price > 0
+                and offer_allowed(self.goal, step.item, detail, s, minor(s.price))
+                and (len(self.goal.items) > 1 or not self.goal.structured
+                     or not self.goal.structured.total_budget
+                     or within(self.goal.structured.total_budget, minor(s.price)))
                 and (
                     source.parsed.get("max_price") is None
                     or s.price <= source.parsed["max_price"]

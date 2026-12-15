@@ -6,6 +6,7 @@ from graphlib import TopologicalSorter
 from agent.tools.base import ToolResult
 from runtime.bundle import Candidate, eligible
 from runtime.contracts import Issue
+from runtime.goal_binding import offer_allowed
 from runtime.nodes import Output
 from runtime.validators import category_ok, minor
 
@@ -63,6 +64,7 @@ def restore(state, journal, compare):
             not sku
             or not eligible(item, detail, sku)
             or minor(sku.price) != ref["unit_minor"]
+            or not offer_allowed(state.plan.goal, ref["item"], detail, sku, ref["unit_minor"])
         ):
             raise ValueError("Offer changed")
         return Candidate(ref["item"], detail, sku, ref["card"], item.quantity)
