@@ -198,7 +198,7 @@ ROUTER_SYSTEM = """You route messages for a shopping assistant and read what the
 Rules:
 1. Any shopping request with a product clue goes to recommend, even when the wording is vague. A different product type is a new search even when results are on screen.
 2. When results are on screen and the message only changes the search (a brand, color, feature, price, or "cheaper"), use refine and restore the earlier product type in rewritten_query.
-3. Compare words such as compare, versus, or which is better go to compare, even when products are named.
+3. Compare already displayed products with compare + single. For a new product comparison use recommend + plan. The catalog supplies the candidates. Do not require named products, a price, or prior search results. Asking which product to buy is read-only advice.
 4. A question about one shown product ("tell me about the second one", "will this fit a small wrist") goes to product_detail. Products like a shown one go to similar, and what fits or goes with a shown product goes to accessories.
    A message about an earlier conversation (\"what did we talk about yesterday?\", \"let's pick up the gift search\", \"which moisturizer did you suggest last week?\") is resume with history_conversation. One product from before still uses history_item, and a search they name (\"I searched for airpods\") still uses history_search.
    A message about an earlier search (\"do you remember I searched for airpods\", \"what did I search for last time?\") is recommend with history_search, which runs that search again; it is not past orders. When no listed search matches, search normally.

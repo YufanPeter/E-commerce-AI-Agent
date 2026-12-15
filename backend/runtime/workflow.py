@@ -7,13 +7,14 @@ from agent.tools.base import ToolResult
 from agent.tools.compare import _remember_comparison
 from i18n import is_english
 from runtime.bundle import validate_selection
-from runtime.contracts import Issue
+from runtime.contracts import RESUMABLE_STATUSES, Issue
 from runtime.nodes import Nodes, Output
 from runtime.recovery import restore
 from runtime.replanner import repair
 from runtime.scheduler import TaskState, run_graph
 from runtime.validators import check
 
+# An unmapped structured category cannot change through a query-only patch.
 REPAIRABLE = {
     "quality_gap",
     "over_budget",
@@ -38,16 +39,20 @@ def clarify(code, *, resumable=False):
             "No verified matches within budget. Can you adjust the budget?",
             "当前候选无法满足预算和数量要求，可以调整预算吗？",
         )
-    elif resumable and code in {
-        "timeout",
-        "deadline",
-        "tool_error",
-        "cancelled",
-        "model_unavailable",
-    }:
+    elif resumable and code in RESUMABLE_STATUSES:
         en, zh = (
             "The task was interrupted. Say ‘continue’ to resume.",
             "任务中断，回复“继续”可从上次进度恢复。",
+        )
+    elif code in {"goal_capacity", "bundle_comparison", "goal_deliverable"}:
+        en, zh = (
+            "I can compare two or three options in one category, or build one set of up to twelve categories. Which would you like?",
+            "当前支持比较同一品类的两到三款商品，或搭配最多十二类商品的一套方案。你想先看哪一种？",
+        )
+    elif code == "unavailable_category":
+        en, zh = (
+            "The catalog could not match one of the requested products. Can you change that requirement?",
+            "商品库无法匹配其中一项需求，可以调整商品要求吗？",
         )
     elif code == "mixed_action":
         en, zh = (
@@ -56,6 +61,8 @@ def clarify(code, *, resumable=False):
         )
     elif code in {"category_mismatch", "missing_category"}:
         en, zh = "Which product types should I include?", "请确认需要包含哪些商品品类？"
+    elif code == "goal_mismatch":
+        en, zh = "Please confirm the items, quantities and budget.", "请确认商品、数量和预算。参与执行的条件还未核实。"
     elif code in {"budget_mismatch", "budget_boundary", "wrong_currency"}:
         en, zh = "Please confirm the total budget and currency.", "请确认总预算和币种。"
     else:
@@ -235,7 +242,7 @@ def execute_v2(tool_plan, query, session, tools, trace):
                     for s in state.plan.steps
                 ) and (
                     exc.code == "quality_gap"
-                    and len(state.patches) >= 2
+                    and len(state.patches) >= state.budget.max_replans
                     or exc.code
                     in {
                         "invalid_citation",
@@ -246,7 +253,7 @@ def execute_v2(tool_plan, query, session, tools, trace):
                 ):
                     comparison_only = True
                     break
-                if cancelled() or exc.code not in REPAIRABLE or len(state.patches) >= 2:
+                if cancelled() or exc.code not in REPAIRABLE or len(state.patches) >= state.budget.max_replans:
                     raise
                 repair(state, query, exc)
                 if state.journal:
@@ -254,6 +261,8 @@ def execute_v2(tool_plan, query, session, tools, trace):
         state.remaining()
         result = render(state, tool_plan.draft, query, comparison_only)
         check(not cancelled(), "cancelled")
+        if state.plan.goal.structured:
+            tool_plan.draft.task.structured_goal = state.plan.goal.structured.model_dump(mode="json")
         tool_plan.publish(session, result)
         runtime.update(
             status="comparison_only" if comparison_only else "completed",
@@ -270,7 +279,16 @@ def execute_v2(tool_plan, query, session, tools, trace):
             if exc.code in {"no_progress", "unrelated_patch"}
             else exc.code
         )
-        return clarify(reason, resumable=state.journal is not None)
+        result = clarify(reason, resumable=state.journal is not None)
+        if reason == "unavailable_category":
+            category = next((i.get("category") for i in reversed(state.issues)
+                             if i["code"] == reason and i.get("category")), None)
+            if category:
+                result = replace(result, narrative_override=(
+                    f"I couldn't find a match for {category}. Can you change that requirement?"
+                    if is_english() else f"没有找到符合要求的{category}，可以调整这项需求吗？"
+                ))
+        return result
     except Exception:
         runtime["status"] = "failed"
         raise

@@ -47,6 +47,7 @@ from agent.composer import AnswerComposer, comparison_fallback
 from runtime.engine import TaskState, execute, finish_composition
 from runtime.planner import plan_shopping
 from runtime import llm_planner
+from runtime.budget import Budget
 from runtime.contracts import Issue, Plan
 from runtime.validators import validate_plan
 from runtime.workflow import execute_v2, clarify
@@ -223,9 +224,14 @@ class Agent:
         if shortcut:
             return shortcut
 
-        plan = self._plan(query, session, trace, prefetch=True)
+        budget = Budget()
+        with budget.scope():
+            plan = self._plan(query, session, trace, prefetch=True)
         decision = plan.decision
-        tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
+        with budget.scope():
+            tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
+        if plan.runtime_plan or plan.planning_error or "planner_ms" in trace["timings"]:
+            budget.report(trace, plan)
 
         t2 = time.perf_counter()
         try:
@@ -276,7 +282,9 @@ class Agent:
 
         # ① 路由（同时后台预取 query 解析 / 多需求拆解，和 router 并行）
         yield {"type": "status", "data": {"phase": "routing", "message": t("status.thinking")}}
-        plan = self._plan(query, session, trace, prefetch=True)
+        budget = Budget()
+        with budget.scope():
+            plan = self._plan(query, session, trace, prefetch=True)
         decision = plan.decision
         yield {"type": "meta", "data": {
             "decision": decision.to_dict(),
@@ -289,7 +297,10 @@ class Agent:
             "tool": decision.tool,
             "message": _tool_step_text(decision, query),
         }}
-        tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
+        with budget.scope():
+            tool_result = self._safe_run_tool(plan, session, trace, raw_query=query)
+        if plan.runtime_plan or plan.planning_error or "planner_ms" in trace["timings"]:
+            budget.report(trace, plan)
         yield {"type": "tool_result", "data": tool_result.to_dict()}
 
         # ③ Composer：流式（结构化事件）
@@ -641,6 +652,8 @@ class Agent:
             if journal.saved["plan"]:
                 restored = Plan.model_validate_json(journal.saved["plan"])
                 validate_plan(restored, journal.query, PROFILE.currency)
+                if restored.goal.structured:
+                    trace["structured_goal"] = restored.goal.structured.model_dump(mode="json")
                 trace.update(mode="runtime_v2", plan=restored.model_dump())
                 return ToolPlan(decision, draft, version, runtime_plan=restored)
             return ToolPlan(decision, draft, version)
@@ -648,16 +661,25 @@ class Agent:
         v2 = os.getenv("CARTPILOT_RUNTIME_V2", "1") != "0"
         decision = None
         if v2 and llm_planner.enabled():
-            if prefetch and _should_prefetch(query, draft):
+            unified = (PROFILE.search_backend == "catalog" and PROFILE.capabilities.llm_query_parsing
+                       and os.getenv("CARTPILOT_STRUCTURED_GOAL", "1") != "0")
+            if not unified and prefetch and _should_prefetch(query, draft):
                 self._prefetch_search_understanding(query, draft)
             decision = self._safe_route(query, draft, trace)
             # A request to discover a product and buy it cannot authorize a write
             # against a different product left in the previous view.
-            if (not pending and re.search(r"\b(find|search|compare)\b|找|搜|对比", query, re.I)
+            if (not pending and decision.tool == "cart"
+                    and re.search(r"\b(find|search|compare)\b|找|搜|对比", query, re.I)
                     and re.search(r"\b(add|buy|checkout|purchase)\b|加购|加入购物车|下单", query, re.I)):
                 decision = IntentDecision("clarify", query, "high", "choose the product before a write")
                 trace["decision"] = decision.to_dict()
                 return ToolPlan(decision, draft, version, planning_error="mixed_action")
+            args = decision.args or {}
+            if (unified and not pending and "router_error" not in trace
+                    and decision.tool in {"recommend", "refine", "compare"}
+                    and not any(args.get(k) for k in ("history_item", "history_search", "history_conversation", "positions", "unavailable"))
+                    and not (decision.tool == "compare" and draft.recall_hits() and decision.execution_mode == "single")):
+                return self._goal_plan(query, decision, draft, version, trace)
             if pending or decision.tool not in {"recommend", "compare"}:
                 return ToolPlan(decision, draft, version)
             # A fresh comparison with explicit shopping criteria has no visible
@@ -678,11 +700,13 @@ class Agent:
                     trace.update(mode="runtime_v2", plan=runtime_plan.model_dump())
                     return ToolPlan(decision, draft, version, runtime_plan=runtime_plan)
                 except Issue as exc:
-                    if exc.code != "model_unavailable":
+                    if exc.code != "model_unavailable" or "understanding" in trace:
                         return ToolPlan(decision, draft, version, planning_error=exc.code)
                     trace["fallback_reason"] = exc.code
                 finally:
-                    trace["timings"]["planner_ms"] = round((time.perf_counter()-start)*1000, 2)
+                    elapsed = (time.perf_counter() - start) * 1000
+                    understanding = trace["timings"].get("understanding_ms", 0)
+                    trace["timings"]["planner_ms"] = round(max(0, elapsed - understanding), 2)
             elif "router_error" not in trace:
                 return ToolPlan(decision, draft, version)
         shopping = plan_shopping(query) if not pending else None
@@ -708,6 +732,37 @@ class Agent:
             self._prefetch_search_understanding(query, draft)
         decision = self._safe_route(query, draft, trace)
         return ToolPlan(decision, draft, session.task.active_view.version)
+
+    def _goal_plan(self, query, decision, draft, version, trace):
+        from runtime.structured_goal import StructuredGoal
+
+        try:
+            if parse_more_request(query) is not None and draft.task.structured_goal:
+                goal = StructuredGoal.model_validate_json(json.dumps(draft.task.structured_goal))
+                trace["structured_goal"] = goal.model_dump(mode="json")
+                if len(goal.items) == 1 and not goal.needs_clarification:
+                    trace["mode"] = "goal_search"
+                    return ToolPlan(decision, draft, version, direct_goal=goal)
+            goal = llm_planner.read_goal(query, draft, trace)
+            multi = (len(goal.items) > 1 or goal.expected_output.comparison
+                     or (decision.execution_mode == "plan" and goal.expected_output.selection
+                         and goal.items[0].quantity == 1 and (goal.expected_output.alternatives or 1) <= 3))
+            decision = replace(decision, execution_mode="plan" if multi else "single")
+            trace["decision"] = decision.to_dict()
+            if not multi:
+                trace["mode"] = "goal_search"
+                return ToolPlan(decision, draft, version, direct_goal=goal)
+            start = time.perf_counter()
+            try:
+                plan = llm_planner.plan_goal(goal, trace)
+            finally:
+                trace["timings"]["planner_ms"] = round((time.perf_counter() - start) * 1000, 2)
+            if draft.journal:
+                draft.journal.start(decision, plan)
+            trace.update(mode="runtime_v2", plan=plan.model_dump())
+            return ToolPlan(decision, draft, version, runtime_plan=plan)
+        except Issue as exc:
+            return ToolPlan(decision, draft, version, planning_error=exc.code)
 
     def decide(self, query: str, session: AgentSession, trace: dict[str, Any]) -> tuple[IntentDecision, dict[str, Any]]:
         """The tool for this turn and the arguments it will act on, without running it."""
@@ -833,6 +888,20 @@ class Agent:
         try:
             if plan.planning_error:
                 tool_result = clarify(plan.planning_error)
+                if plan.planning_error == "goal_clarification":
+                    tool_result = replace(tool_result, narrative_override=trace["structured_goal"]["clarification_questions"][0])
+                    draft.task.structured_goal = trace["structured_goal"]
+                    plan.publish(session, tool_result)
+            elif plan.direct_goal:
+                from search.goal_query import strategy_for
+                goal = plan.direct_goal
+                more = parse_more_request(raw_query) is not None
+                tool_result = self._tools["recommend"].run(raw_query, draft, slots={
+                    "runtime_branch": True, "strategy": strategy_for(goal),
+                    "exclude_seen": more, "top_k": min(20, goal.expected_output.alternatives or 5),
+                })
+                draft.task.structured_goal = goal.model_dump(mode="json")
+                plan.publish(session, tool_result)
             elif plan.runtime_plan:
                 tool_result = execute_v2(plan, raw_query, session, self._tools, trace)
             elif plan.shopping:
