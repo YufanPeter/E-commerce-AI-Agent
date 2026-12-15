@@ -116,6 +116,7 @@ class SearchResult:
     # 本次检索实际用到的长期记忆，给话术和页面说明「为什么这样推荐」
     personalization: list[dict[str, Any]] = field(default_factory=list)
     retrieval: dict[str, Any] = field(default_factory=dict)
+    offers: dict[str, tuple[str, float]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {

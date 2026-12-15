@@ -10,7 +10,9 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import closing, contextmanager
 import contextvars
 from dataclasses import replace
+import json
 import logging
+from types import SimpleNamespace
 import math
 import os
 import re
@@ -226,6 +228,9 @@ class CatalogSearchService:
         # A caller that already holds the structured request ("show more", a search retried
         # without its budget) passes it whole; reading the text again would bring back the
         # very condition the caller dropped.
+        if strategy and strategy.source:
+            from search.goal_query import compile_query
+            parsed = compile_query(query, strategy, self._vocabulary)
         current = parsed if parsed is not None else understand(query, self._vocabulary, base=base)
         intent = merge_turn(current, None if parsed is not None else base, profile)
         tokens = list(dict.fromkeys(
@@ -246,7 +251,8 @@ class CatalogSearchService:
             eligible = {pid for pid in eligible if model.search(self._rows[self._position[pid]]["title"])}
         # Apply stock, quantity and offer-level filters before a channel spends
         # its candidate limit on unavailable products.
-        prices = self._available_prices(sorted(eligible), intent, strategy or Strategy("browse"))
+        offers = {}
+        prices = self._available_prices(sorted(eligible), intent, strategy or Strategy("browse"), offers)
         eligible.intersection_update(prices)
         lexical = self._lexical_ranking(tokens, eligible, intent) if policy.mode != "price" else []
         text = semantic_query(intent)
@@ -304,9 +310,11 @@ class CatalogSearchService:
             "confirmed_hits": len(confirmed), "candidate_count": len(pool),
         }
         return SearchResult(intent, hits, len(fused), len(pool), personalization=[*signals, *avoid_signals],
-                            retrieval=trace)
+                            retrieval=trace, offers={h.product_id: offers[h.product_id] for h in hits if h.product_id in offers})
 
-    def _available_prices(self, pool, intent, strategy):
+    def _available_prices(self, pool, intent, strategy, offers=None):
+        from runtime.goal_binding import branch_allowed
+        item = strategy.source.items[strategy.item_index] if strategy.source else None
         ceilings = [v for v in (intent.max_price, strategy.budget) if v is not None]
         ceiling = min(ceilings, default=float("inf"))
         prices = {}
@@ -315,14 +323,14 @@ class CatalogSearchService:
                 ids = pool[start:start + 500]
                 placeholders = ",".join("?" for _ in ids)
                 attributes = {}
-                if strategy.required or strategy.excluded:
+                if strategy.required or strategy.excluded or (item and (item.conditions or item.measurements)):
                     for pid, key, value in conn.execute(
                         "SELECT product_id, attribute, value FROM product_attributes "
                         f"WHERE status='observed' AND product_id IN ({placeholders}) ORDER BY attribute, value", ids,
                     ):
                         attributes.setdefault(pid, {}).setdefault(key, []).append(value)
-                for pid, price, properties in conn.execute(
-                    "SELECT product_id, price, properties_json FROM product_skus "
+                for pid, price, properties, sku_id in conn.execute(
+                    "SELECT product_id, price, properties_json, sku_id FROM product_skus "
                     "WHERE status='active' AND stock_qty >= ? AND price > 0 AND price BETWEEN ? AND ? "
                     f"AND product_id IN ({placeholders})",
                     (strategy.quantity, intent.min_price or 0, ceiling, *ids),
@@ -332,6 +340,15 @@ class CatalogSearchService:
                         facts = f"{row['title']} {row['brand']} {attributes.get(pid, {})} {properties}"
                         if not matches_features(facts, strategy.required, strategy.excluded):
                             continue
+                    if item:
+                        row = self._rows[self._position[pid]]
+                        detail = SimpleNamespace(title=row["title"], brand=row["brand"],
+                                                 sub_category=row["sub_category"], attributes=attributes.get(pid, {}))
+                        sku = SimpleNamespace(properties=json.loads(properties or "{}") or {})
+                        if not branch_allowed(item, detail, sku, round(price * 100)):
+                            continue
+                        if offers is not None and (pid not in prices or price < prices[pid]):
+                            offers[pid] = (sku_id, price)
                     prices[pid] = min(price, prices.get(pid, price))
         return prices
 

@@ -1,9 +1,12 @@
 """Bounded retrieval controls. Model preferences influence ranking, never eligibility."""
 
 import re
+import unicodedata
+from functools import lru_cache
 from dataclasses import dataclass
 
 from search.retrieval_plan import RetrievalPlan
+from runtime.structured_goal import StructuredGoal
 
 
 @dataclass(frozen=True)
@@ -16,6 +19,9 @@ class Strategy:
     required: tuple[str, ...] = ()
     excluded: tuple[str, ...] = ()
     retrieval: RetrievalPlan | None = None
+
+    source: StructuredGoal | None = None
+    item_index: int = 0
 
     def rank(self, hits, prices, size):
         available = [h for h in hits if h.product_id in prices]
@@ -47,6 +53,15 @@ class Strategy:
                 for hit in pair:
                     merged.setdefault(hit.product_id, hit)
             available = list(merged.values())
+        if self.source:
+            item = self.source.items[self.item_index]
+            def penalty(hit):
+                amount = round(price(hit) * 100)
+                score = item.unit_price.distance(amount) if item.unit_price else 0
+                if not self.bundle and self.source.total_budget:
+                    score += self.source.total_budget.distance(amount * item.quantity)
+                return score
+            available.sort(key=penalty)
         if self.bundle and self.budget is not None:
             # Reserve seats for affordable alternatives even on a relevance-first branch.
             reserve = by_price[: max(1, size // 3)]
@@ -66,11 +81,34 @@ def value_score(rating, price, floor):
     return ((rating.get("average") or 0) * count + 35) / (count + 10) + floor / price
 
 
-def matches_features(text, required, excluded):
-    def literal(value):
-        return re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", value.casefold())
+# Keep decimal numbers intact. Split unit suffixes and model numbers so that
+# "12.5 cm" and "12.5cm" agree without accepting "2.5 cm" inside either.
+_FEATURE_TOKEN = re.compile(
+    r"\d+(?:\.\d+)*|[\u3400-\u9fff]|[^\W\d_\u3400-\u9fff]+|[%+]"
+)
 
-    facts = literal(text)
-    return all(literal(x) in facts for x in required) and not any(
-        literal(x) in facts for x in excluded
-    )
+
+def _tokens(value):
+    return tuple(_FEATURE_TOKEN.findall(unicodedata.normalize("NFKC", value).casefold()))
+
+
+@lru_cache(maxsize=1024)
+def _feature(value):
+    return _tokens(value)
+
+
+def matches_features(text, required, excluded):
+    if not required and not excluded:
+        return True
+    facts = _tokens(text)
+
+    def contains(value):
+        needle = _feature(value)
+        if not needle:
+            return False
+        return any(
+            token == needle[0] and facts[i:i + len(needle)] == needle
+            for i, token in enumerate(facts)
+        )
+
+    return all(map(contains, required)) and not any(map(contains, excluded))

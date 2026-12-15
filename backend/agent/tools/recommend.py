@@ -302,7 +302,8 @@ class RecommendTool:
     ) -> ToolResult:
         top_k = int(slots.get("top_k", DEFAULT_TOP_K))
         if slots.get("runtime_branch"):
-            return self._run_single(query, session, top_k=top_k, base=None, strategy=slots.get("strategy"))
+            return self._run_single(query, session, top_k=top_k, base=None, strategy=slots.get("strategy"),
+                                    exclude_seen=bool(slots.get("exclude_seen")))
         remembered = slots.get("history_search")
         if remembered:
             # "Do you remember I searched for airpods": run that search again, as it was worded.
@@ -746,6 +747,12 @@ class RecommendTool:
 
         products = [_card_with_evidence(h, query) for h in hits]
         self._attach_price_displays(products, result.parsed)
+        if strategy and strategy.source:
+            for card in products:
+                sku_id, price = result.offers[card["product_id"]]
+                card.update(sku_id=sku_id, price=price, price_display=f"{strategy.source.currency} {price:.2f}")
+                if card.get("budget"):
+                    card["budget"].update(cheapest_sku_id=sku_id, cheapest_price=price)
 
         summary = {
             "hit_count": len(hits),
