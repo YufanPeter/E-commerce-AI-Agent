@@ -1,202 +1,145 @@
-# CartPilot — Multimodal E-commerce AI Agent
+# CartPilot
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**A catalog-grounded, multimodal shopping agent for iOS.**
 
-<p align="center">
-  <img alt="ByteDance Outstanding Project" src="https://img.shields.io/badge/ByteDance-Outstanding_Project-F5A623?style=flat&amp;logo=bytedance&amp;logoColor=white">
-  <a href="client/README.md"><img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-000000?logo=apple&amp;logoColor=white"></a>
-  <a href="#1-requirements"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&amp;logoColor=white"></a>
-  <a href="https://github.com/YufanPeter/E-commerce-AI-Agent/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/YufanPeter/E-commerce-AI-Agent?style=flat&amp;logo=github"></a>
-  <a href="https://github.com/YufanPeter/E-commerce-AI-Agent/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/YufanPeter/E-commerce-AI-Agent?logo=github"></a>
-  <img alt="Repository visitors" src="https://visitor-badge.laobi.icu/badge?page_id=YufanPeter.E-commerce-AI-Agent&amp;left_text=visitors&amp;left_color=%23595959&amp;right_color=%231283C3&amp;logo=github">
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-22C55E"></a>
-</p>
+[简体中文](README.zh-CN.md) · [Backend](backend/README.md) · [iOS client](client/README.md)
 
-<p align="center">
-  <img src="bytedance.svg" height="35">
-</p>
+CartPilot transforms natural-language shopping requests into grounded product recommendations, comparisons, and cart actions. It combines a native SwiftUI client with a FastAPI agent backend, hybrid retrieval, and persistent shopping state.
 
-<h3 align="center">
-  Bytedance Outstanding Project Award
-</h3>
-
-CartPilot is a conversational shopping assistant for iOS. Users can describe a need by text or voice, upload a product photo, refine recommendations across multiple turns, compare products, inspect details, and manage a persistent cart in one conversation.
-
-The project uses a native SwiftUI client, a FastAPI backend, a controllable `router → tool → composer` agent, hybrid RAG retrieval, and SQLite-backed product facts.
-
-## Demo
-
-<p align="center">
-  <a href="assets/demo_pic.png"><img src="assets/demo_pic.png" alt="CartPilot iOS app home screen" width="300"></a>
-</p>
-
-<p align="center"><sub>CartPilot iOS app — start a shopping conversation with text, voice, or a product image.</sub></p>
-
-## Core capabilities
-
-- **Multimodal input:** text, voice, and optional photo search (`CARTPILOT_AMAZON_VISION=1`).
-- **Conversational shopping:** recommendation, refinement, clarification, comparison, product detail, and cart operations.
-- **Context and memory:** resolves references such as “the second one,” keeps session context, and stores undoable user preferences.
-- **Hybrid retrieval:** structured filters + Chroma vector recall + BM25/RRF + optional reranking.
-- **Negative constraints:** handles requests such as “sunscreen without alcohol” at the product level.
-- **Grounded facts:** prices, SKUs, stock, and cart totals come from SQLite rather than generated text.
-
-The default Amazon v2 snapshot contains 10,270 products and 61,708 simulated SKUs across beauty, electronics, clothing & sports, and home & kitchen. English and USD are the defaults. Stock and checkout are simulated.
+Originally developed for the ByteDance AI full-stack challenge, where it received an Outstanding Project Award. The current default catalog is an English-language Amazon-derived snapshot.
 
 ## Architecture
 
-[Agent turn lifecycle and recovery (中文)](docs/agent-turns.zh-CN.md)
-
-[Agent engineering roadmap · Harness, Runtime and Memory (中文)](docs/agent-engineering-roadmap.zh-CN.md)
-
 ```mermaid
-flowchart LR
-    U["Text · voice · image"] --> IOS["SwiftUI iOS app"]
-    IOS <-->|"REST + SSE"| API["FastAPI"]
-    API --> AGENT["Router → Tool → Composer"]
-    AGENT --> SEARCH["Query understanding + hybrid RAG"]
-    SEARCH --> CHROMA["Chroma vectors"]
-    SEARCH --> BM25["BM25 + RRF"]
-    SEARCH --> RERANK["Optional rerank"]
-    AGENT --> DB["SQLite facts · sessions · cart · preferences"]
+flowchart TD
+    Client["SwiftUI · text / voice / photo"] --> API["FastAPI · REST + SSE"]
+    API --> Turn["Session turn coordinator"]
+    Turn --> Router["Intent router"]
+    Router --> Exec["Validated tool execution"]
+    Exec --> Search["Catalog search"]
+    Exec --> Actions["Compare · Detail · Cart · Memory"]
+    Search --> Filter["SQLite eligibility checks"]
+    Filter --> Recall["BM25 + optional vector / graph recall"]
+    Recall --> Rank["Rank fusion + optional reranking"]
+    Rank --> Exec
+    Filter --> DB[("SQLite · catalog and user state")]
+    Actions <--> DB
+    Exec --> Composer["Response composer"]
+    Composer -->|"Product cards + narrative events"| API
 ```
 
-The LLM interprets intent and writes the response. Deterministic tools perform search, comparison, and cart mutations; SQLite remains the source of truth for product facts.
+- **Agent execution:** The LLM interprets the request and selects a tool. The backend validates arguments against the active shopping view, stages execution on a private session draft, and publishes valid results. The turn coordinator protects concurrent cart mutations and reconciles product references with cards actually displayed, including interrupted streams.
+- **Retrieval and grounding:** SQLite determines eligible products using category, budget, brand, compatibility and supported attribute constraints. BM25 and optional product/review vectors and graph recall propose candidates; rank fusion and optional reranking order them. Product facts and simulated prices come from the catalog rather than generated text.
+- **Context and memory:** Current shopping constraints, previously surfaced products and durable preferences are kept separate. Users can refine a search, refer to products by position, and inspect, confirm, reject or undo remembered preferences.
+- **Graceful degradation:** Search can fall back to available retrieval channels when optional semantic services are unavailable. An offline rules-and-keywords path supports basic first-turn search.
+
+## Catalog
+
+The default catalog is a prepared sample from [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/) (UCSD McAuley Lab).
+
+| Products | Catalog leaves | Simulated SKUs | Categories |
+| ---: | ---: | ---: | --- |
+| 10,270 | 85 | 61,708 | Beauty, electronics, clothing & sports, home & kitchen |
+
+English and USD are the defaults. Prices, stock and checkout are snapshot-based or simulated; checkout does not place real Amazon orders. The prepared dataset and generated indexes are supplied separately and excluded from Git. A prepared snapshot is required for full reproduction. The previous Chinese catalog under `data/` is retained for regression tests.
 
 ## Quick start
+
+**Requirements:** Python 3.10+ (3.11 or 3.12 recommended); macOS, Xcode, and iOS 17+ for the native app.
 
 ```bash
 git clone https://github.com/YufanPeter/E-commerce-AI-Agent.git
 cd E-commerce-AI-Agent
-```
-
-### 1. Requirements
-
-- macOS with Xcode 15+ and an iOS 17+ simulator
-- Python 3.10+; Python 3.11 or 3.12 is recommended
-- Compatible model API credentials for the capabilities enabled below
-
-### 2. Configure API keys
-
-The project uses three model capabilities; it does not require a specific model name:
-
-| Capability | Where it is used | Interface requirement |
-| --- | --- | --- |
-| General multimodal LLM | Intent routing, query understanding, response composition, and image-to-query understanding | OpenAI-compatible chat API with function calling and image input |
-| Embedding model | Optional Chroma index construction and text-query embedding | Text and image embeddings in the same vector space; compatible with the current multimodal embedding adapter |
-| Reranking model (optional) | Reorders retrieved evidence chunks before product aggregation | Rerank API compatible with the current reranker response format |
-
-`LLM_PROVIDER` selects the primary chat provider (`deepseek`, `dashscope`, or `ark`); other configured providers become automatic fallbacks. See `.env.example` for every option.
-
-Create `.env` in the repository root:
-
-```dotenv
-LLM_PROVIDER=dashscope
-DASHSCOPE_API_KEY=your_dashscope_api_key
-DASHSCOPE_MODEL=deepseek-v4.1-flash
-DASHSCOPE_VISION_MODEL=qwen3-vl-plus
-DASHSCOPE_EMBEDDING_MODEL=qwen3-vl-embedding
-DASHSCOPE_RERANK_MODEL=qwen3-rerank
-
-USE_HYBRID=1
-USE_RERANK=1
-```
-
-To run without reranking, set `USE_RERANK=0`.
-
-### 3. Install and initialize data
-
-If `backend/storage/amazon/v2/catalog.sqlite3` exists, go straight to startup. For a new database, supply `amazon_dense_10k/` in the project root. This offline import skips model verification of extracted attributes.
-
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt
+```
+
+### 1. Prepare the catalog
+
+Place the prepared `amazon_dense_10k/` source in the repository root, or provide an existing v2 SQLite snapshot at `backend/storage/amazon/v2/catalog.sqlite3`. To import from the prepared source without paid verification:
+
+```bash
 (cd backend && python -m store.import_amazon --skip-verification)
 ```
 
-For verified attributes and vector indexes, use `bash scripts/build_amazon.sh` for the initial build instead. This uses paid APIs. See [backend setup](backend/README.md).
+For model-verified attributes and vector indexes, configure credentials and use `bash scripts/build_amazon.sh` instead. The importer refuses to overwrite an existing snapshot. See [backend setup](backend/README.md#setup) for custom paths and Docker.
 
-### 4. Start the backend
+### 2. Configure and start
+
+Copy `.env.example` to `.env` and configure a supported chat provider (DeepSeek, DashScope or Ark). Embedding, reranking, graph and vision capabilities have separate configuration requirements.
 
 ```bash
 ./scripts/start_backend.sh
-```
-
-Confirm that it is ready:
-
-```bash
 curl http://127.0.0.1:8000/health
 ```
 
-Expected response:
+For basic keyword search without model credentials:
 
-```json
-{"status":"ok"}
+```bash
+CARTPILOT_AMAZON_LLM=0 USE_RERANK=0 CARTPILOT_GRAPH=0 ./scripts/start_backend.sh
 ```
 
-For automatic reload during Python development, use `./scripts/dev.sh`.
+This fallback does not offer full conversational shopping. Enable `CARTPILOT_AMAZON_VISION=1` with a compatible vision model to extract an English search query from a photo.
 
-### 5. Run the iOS app
+### 3. Try the API or iOS client
+
+```bash
+curl -N http://127.0.0.1:8000/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"Find smartwatches under $80, no watch bands","user_id":"local-user"}'
+```
+
+The stream emits metadata, progress, tool results, narrative events and a terminal event. FastAPI documentation is at `http://127.0.0.1:8000/docs`.
 
 ```bash
 open client/AIShoppingGuide.xcodeproj
 ```
 
-In Xcode, open **Product → Scheme → Edit Scheme → Run → Arguments**. Set `BACKEND_BASE_URL` to `http://127.0.0.1:8000`, or disable that variable to use the simulator's localhost default.
+Select an iPhone simulator and run. The default backend endpoint is `http://127.0.0.1:8000`; override it with `BACKEND_BASE_URL` in the Xcode scheme if needed. See the [client guide](client/README.md).
 
-Select an iPhone simulator, press **Run**, and try:
+## Evaluation
 
-```text
-Find smartwatches under $80, no watch bands
-```
-
-## Try the API directly
-
-FastAPI documentation is available at `http://127.0.0.1:8000/docs`.
-
-```bash
-curl -N http://127.0.0.1:8000/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"Noise cancelling headphones under $80","user_id":"local-user"}'
-```
-
-The stream emits session metadata, progress status, structured tool results, text tokens, optional preference updates, and a final `done` event.
-
-## Project structure
-
-```text
-backend/
-├── api/       # FastAPI routes and SSE
-├── agent/     # Router, orchestrator, composer, and tools
-├── search/    # Query understanding, filters, BM25/RRF, visual search
-├── rag/       # Chroma retrieval, embeddings, reranker, index builders
-├── store/     # SQLite product, cart, session, and preference stores
-├── eval/      # Labeled quality evaluations
-└── llm/       # Model API client adapters
-
-client/AIShoppingGuide/
-├── GuideView.swift
-├── FrontendServices.swift
-├── ProductDetailView.swift
-├── ComparisonView.swift
-├── CartView.swift
-└── PreferenceView.swift
-
-amazon_dense_10k/  # Local Amazon source, supplied separately
-scripts/       # Local start, stop, restart, and development helpers
-```
-
-## Verification
+The harness separates query understanding, routing, retrieval quality, memory and end-to-end latency. Use the development split for tuning and the test split for reporting.
 
 ```bash
 cd backend
 ../.venv/bin/python -m pytest -q
-../.venv/bin/python -m eval.query_understanding_eval --rules
+../.venv/bin/python -m eval.query_understanding_eval --rules --split test
+../.venv/bin/python -m eval.retrieval_ablation_en --stages bm25 --split test
 ```
 
-More implementation details are available in [the system design document](docs/system-design.md), [backend/README.md](backend/README.md), and [client/README.md](client/README.md).
+The last two commands require the prepared Amazon catalog but do not require paid model calls. Other evaluation modes may require model credentials or running optional services. See [evaluation documentation](backend/README.md#evaluations).
+
+Migration validation (December 19, 2026): 822 offline regression tests passed, 21 skipped with a dummy model configuration. Local socket-binding tests were excluded in the restricted execution environment. This does not establish online recommendation accuracy.
+
+## Repository layout
+
+```text
+backend/
+  agent/       Intent routing, execution, tools, composition, memory
+  api/         FastAPI, SSE and session turn coordination
+  search/      Catalog parsing, eligibility and hybrid search
+  rag/         Vector indexing and reranking
+  graph/       Optional knowledge graph retrieval
+  store/       SQLite catalog and shopping state
+  eval/        Query, routing, retrieval and latency evaluation
+  evals/       Memory and narrative evaluation
+client/        Native SwiftUI iOS application
+data/          Legacy regression fixture
+deploy/        Docker and deployment configuration
+scripts/       Catalog build and backend lifecycle
+docs/          Design and engineering notes
+```
+
+## Project status
+
+The main branch contains the Amazon migration and scoped conversational shopping agent. Later multi-step Runtime and retrieval research remain on separate experiment branches and are not required to run this baseline.
+
+- [Turn lifecycle and state management](docs/agent-turns.zh-CN.md)
+- [Engineering roadmap (historical design notes)](docs/agent-engineering-roadmap.zh-CN.md)
+- [Legacy competition interface screenshot](assets/demo_pic.png) — predates the English Amazon catalog.
 
 ## License
 
-Released under the [MIT License](LICENSE).
+[MIT](LICENSE). Amazon-derived data remains subject to its source terms.
