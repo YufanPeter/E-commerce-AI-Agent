@@ -21,8 +21,10 @@ Phase 1 assumes one FastAPI worker and serialized calls per session.
 """
 
 from dataclasses import asdict, dataclass, field, fields
-from typing import Any, TypedDict
+from typing import Any, Callable, TypedDict
 from uuid import uuid4
+
+from typing_extensions import NotRequired
 
 
 class HitRef(TypedDict):
@@ -30,6 +32,9 @@ class HitRef(TypedDict):
 
     product_id: str
     title: str
+    cart_item_id: NotRequired[int]
+    sku_id: NotRequired[str]
+    quantity: NotRequired[int]
 
 
 @dataclass
@@ -83,6 +88,20 @@ class ShoppingTask:
         self.last_added = None
         if kind != "compare":
             self.comparison = None
+
+    @staticmethod
+    def cart_items(lines: list[dict[str, Any]]) -> list[HitRef]:
+        return [
+            HitRef(product_id=row["product_id"], title=row["title"], cart_item_id=row["cart_item_id"],
+                   sku_id=row["sku_id"], quantity=row["quantity"])
+            for row in lines
+        ]
+
+    def sync_cart(self, lines: list[dict[str, Any]], *, show: bool = False) -> None:
+        if show or self.active_view.kind == "cart":
+            self.show("cart", self.cart_items(lines))
+        if self.last_added and not any(line["sku_id"] == self.last_added["sku_id"] for line in lines):
+            self.last_added = None
 
     def add_targets(self) -> list[HitRef]:
         """Products "add the second one" counts through: never the cart's own lines."""
@@ -159,13 +178,22 @@ class AgentSession:
     # ("you don't buy MAYBELLINE"). Set per request, never saved.
     turn_memory: list[str] = field(default_factory=list)
     task: ShoppingTask = field(init=False)
+    pending_display: dict[str, Any] | None = field(default=None, repr=False)
+    revision: int = 0
+    request_key: str | None = None
+    # Bound only during API execution. Never persisted or passed to the model.
+    protect_write: Callable[[], None] | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        self.pending_display = self.working_memory.pop("_display", None)
         self.task = ShoppingTask.from_dict(self.working_memory.pop("task", None))
 
     def persisted_memory(self) -> dict[str, Any]:
         """Working memory in the JSON shape the session store saves."""
-        return {**self.working_memory, "task": self.task.to_dict()}
+        memory = {**self.working_memory, "task": self.task.to_dict()}
+        if self.pending_display:
+            memory["_display"] = self.pending_display
+        return memory
 
     def add_user(self, content: str) -> None:
         self._append(Message(role="user", content=content))

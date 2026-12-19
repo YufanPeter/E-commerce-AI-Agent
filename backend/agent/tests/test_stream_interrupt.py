@@ -106,13 +106,18 @@ def test_close_before_any_card_restores_previous_hits():
     upstream = _TrackedStream(["开场｜为你找到两款\n", "商品｜p1｜轻\n"])
     session = AgentSession()
     previous = [{"product_id": "old", "title": "上一轮"}]
-    session.task.show("search", previous)
+    session.remember_search({"sub_category": "watch", "max_price": 50}, previous)
+    session.task.focus_on("old")
+    session.task.ask("cart_sku", {"product_id": "old"})
+    session.task.multi_search = True
+    before = session.task.to_dict()
     with patch("agent.intent_router.get_client") as rc, patch("agent.composer.get_client") as cc:
         rc.return_value.chat.completions.create.return_value = _router_resp()
         cc.return_value.chat.completions.create.return_value = upstream
         _run_until(_agent().handle_turn_stream("耳机", session), lambda e: e["type"] == "tool_result")
 
     assert session.recall_hits() == previous
+    assert session.task.to_dict() == before
     assert "中断" in session.history[-1].content
     assert session.history[-1].role == "assistant"
 

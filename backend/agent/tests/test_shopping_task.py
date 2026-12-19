@@ -480,3 +480,52 @@ def test_change_to_a_number_without_that_size_sets_quantity(english_rules, tool:
 
 def test_chinese_size_step(chinese_rules, tool: CartTool):
     assert _say(tool, _added(tool), "大一码").payload["changed"]["sku_id"] == "a_black_l"
+
+
+@pytest.mark.parametrize("action", ["set_quantity", "remove"])
+def test_cart_does_not_guess_an_ambiguous_line(tool, store, english_rules, action):
+    store.add_product("shirt")
+    store.add_product("mug")
+    session = AgentSession()
+    before = store.list_items()
+    result = _routed(tool, session, "change that", cart_action=action, quantity=2)
+    assert result.payload["action"] == "noop"
+    assert store.list_items() == before
+
+
+def test_cart_snapshot_tracks_line_identity_and_refuses_stale_ordinals(tool, store, english_rules):
+    first = store.add_product("shirt", sku_id="a_black_l")
+    second = store.add_product("shirt", sku_id="b_black_m")
+    session = _session()
+    _routed(tool, session, "view cart", cart_action="view")
+    assert [h["cart_item_id"] for h in session.recall_hits()] == [first.cart_item_id, second.cart_item_id]
+    store.remove_item(first.cart_item_id)  # The iOS cart changed independently.
+    result = _routed(tool, session, "remove first", cart_action="remove", cart_item=1)
+    assert result.payload["action"] == "view"
+    assert store.list_items() == [second]
+    assert [h["sku_id"] for h in session.recall_hits()] == [second.sku_id]
+    _routed(tool, session, "remove first", cart_action="remove", cart_item=1)
+    assert store.list_items() == session.recall_hits() == []
+    assert session.task.add_targets() == _HITS
+
+
+def test_cart_answer_without_a_question_never_adds(tool, store, english_rules):
+    session = _session()
+    assert _routed(tool, session, "the mug").payload["action"] == "noop"
+    assert not store.list_items()
+
+
+def test_reorder_before_first_purchase_returns_without_a_write_lock(tool, english_rules):
+    assert _routed(tool, _session(), "order again", cart_action="reorder").payload["action"] == "noop"
+
+
+def test_cart_tool_retry_replays_order_without_consuming_new_cart(tool, store, english_rules):
+    store.add_product("mug")
+    session = _session()
+    session.request_key = "request-1"
+    result = _routed(tool, session, "checkout", cart_action="checkout")
+    store.add_product("shirt")
+    replay = _routed(tool, session, "checkout", cart_action="checkout")
+    assert result.payload["order"] == replay.payload["order"]
+    assert replay.payload["replayed"]
+    assert store.list_items()[0].product_id == "shirt"

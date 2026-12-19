@@ -18,7 +18,9 @@ compare stages on the other tags. Metrics per query:
 
 - Hit@1, P@k (share of the top k that is relevant), nR@k = hits@k / min(k, relevant)
   (1.0 when the top k is as relevant as it can be), nDCG@10 and MRR.
-- Out-of-catalog queries score a false accept when any product comes back.
+- Out-of-catalog queries score a false accept when products come back without the search
+  saying the item is not sold. A device the catalog lacks ("a tablet for my kid") is
+  answered with its accessories and that note by design, and is counted separately.
 
 The parser is pinned to rules by default so stages differ only in retrieval.
 """
@@ -126,7 +128,11 @@ def aggregate(rows: list[dict[str, Any]], stage: str) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "queries": len(scored),
         **{name: round(sum(r["stages"][stage]["metrics"][name] for r in scored) / len(scored), 4) for name in names},
-        "out_of_catalog_false_accepts": f"{sum(bool(r['stages'][stage]['ids']) for r in probes)}/{len(probes)}",
+        # Products returned for something the catalog does not sell, without saying so.
+        "out_of_catalog_false_accepts": f"{sum(bool(r['stages'][stage]['ids']) and not r['stages'][stage].get('instead_of') for r in probes)}"
+                                        f"/{sum(not r['stages'][stage].get('instead_of') for r in probes)}",
+        # Devices answered with their accessories plus a note that the device itself is not sold.
+        "out_of_catalog_device_accessories": sum(bool(r["stages"][stage].get("instead_of")) for r in probes),
         "warnings": sum(len(r["stages"][stage]["warnings"]) for r in rows if stage in r["stages"]),
     }
     by_tag: dict[str, list[dict[str, Any]]] = {}
@@ -214,9 +220,12 @@ def run(stages: tuple[str, ...] = STAGES, split: str = "all", tags: list[str] | 
                     with ExitStack() as stack:
                         if level < 5:
                             stack.enter_context(patch.object(service, "_confirmed_recall", return_value=[]))
-                        ids = [hit.product_id for hit in service.search(case["query"], top_k_products=10, parsed=parsed).hits]
+                        outcome = service.search(case["query"], top_k_products=10, parsed=parsed)
+                    ids = [hit.product_id for hit in outcome.hits]
                     row["stages"][stage] = {
                         "ids": ids, "warnings": list(watch.messages),
+                        # A device the catalog does not sell is answered with its accessories and says so.
+                        "instead_of": getattr(outcome.parsed, "instead_of", None),
                         "metrics": query_metrics(ids, relevant, unjudged) if relevant else {},
                     }
                 rows.append(row)

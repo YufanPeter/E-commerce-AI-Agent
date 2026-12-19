@@ -50,6 +50,8 @@ import json
 from unittest.mock import patch
 from fastapi.testclient import TestClient
 from api.main import app
+from catalog_config import PROFILE
+assert (PROFILE.id, PROFILE.locale, PROFILE.currency) == ("amazon", "en", "USD")
 
 from dataclasses import replace
 import agent.orchestrator as orchestrator
@@ -75,6 +77,10 @@ orchestrator.PROFILE = replace(orchestrator.PROFILE, capabilities=replace(orches
 c = TestClient(app)
 with patch("socket.socket.connect", side_effect=AssertionError("unexpected outbound network")):
     assert c.get("/health").status_code == 200
+    with patch("api.products._highlight_pool.submit") as submit:
+        from api.products import warm_highlights
+        warm_highlights({"products": [{"product_id": "amz_B000000001"}]})
+        submit.assert_not_called()
     products = c.get("/products/search", params={"q": "Smartwatches under $50, no watch bands"}).json()["products"]
     assert {p["price"]["amountMinor"] for p in products} == {2500, 4200}
     assert all(p["price"]["currency"] == "USD" and p["category"] == "Electronics"
@@ -105,6 +111,12 @@ with patch("socket.socket.connect", side_effect=AssertionError("unexpected outbo
     picking = turn("Add the second one to my cart", "cart")
     assert "several options" in picking["narrative"]
     colors = picking["tool_result"]["payload"]["dimensions"][0]["values"]
+    # A failed router must leave the pending SKU intact through SQLite reload.
+    def offline(*args, **kwargs):
+        raise TimeoutError("router unavailable")
+    with patch.object(orchestrator, "route", offline):
+        failed = turn(colors[1], "fallback")
+        assert failed["trace"]["execution"] == "skipped"
     bought = turn(colors[1], "cart")
     assert "Added" in bought["narrative"] and "$" in bought["narrative"] and "元" not in bought["narrative"]
     assert "Order placed" in turn("Checkout", "cart")["narrative"]
@@ -117,8 +129,27 @@ with patch("socket.socket.connect", side_effect=AssertionError("unexpected outbo
     assert "amz_B000000001" not in body and "amz_B000000002" in body
 """
     backend = Path(__file__).resolve().parents[2]
-    env = {**os.environ, "PYTHONPATH": str(backend), "CARTPILOT_CATALOG": "amazon",
+    env = {**os.environ, "PYTHONPATH": str(backend),
            "CARTPILOT_AMAZON_DB": str(db), "CARTPILOT_AMAZON_LLM": "0", "USE_RERANK": "0", "CARTPILOT_GRAPH": "0",
            "CARTPILOT_AMAZON_VISION": "0", "BACKEND_WARMUP": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("CARTPILOT_CATALOG", None)  # Verify the real application default.
     result = subprocess.run([sys.executable, "-c", check], env=env, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_default_api_rejects_legacy_database_before_writing(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "old.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE catalog_build_info(key TEXT, value TEXT)")
+        conn.execute("INSERT INTO catalog_build_info VALUES ('schema_version', 'amazon-catalog-v1')")
+    original = db.read_bytes()
+    env = {**os.environ, "CARTPILOT_AMAZON_DB": str(db)}
+    env.pop("CARTPILOT_CATALOG", None)
+    result = subprocess.run(
+        [sys.executable, "-c", "import api.main"], cwd=Path(__file__).resolve().parents[2],
+        env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode != 0 and "incompatible Amazon v2 catalog" in result.stderr
+    assert db.read_bytes() == original

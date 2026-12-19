@@ -367,6 +367,7 @@ final class RESTProductService: ProductServicing {
 
     func mutateAgentCart(_ mutation: CartMutationRequest) async throws -> CartSnapshotPayload {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("cart/mutate"))
+        urlRequest.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do {
@@ -402,6 +403,7 @@ final class RESTProductService: ProductServicing {
         cartItemIDs: [String]
     ) async throws -> (order: PlacedOrderPayload, cart: CartSnapshotPayload) {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("cart/checkout"))
+        urlRequest.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: [
@@ -751,7 +753,7 @@ private actor SessionIDStore {
 /// Production agent service that connects to `/chat/stream` over SSE and drives the LLM and RAG pipeline.
 ///
 /// 后端事件 → 客户端事件映射：
-///   - `session`     → 记录 session_id（多轮上下文复用，不向 UI 透出）
+///   - `session`     → 记录 session_id，支持展示确认时通知 UI 本轮 ID
 ///   - `status`      → 阶段提示（routing→understanding / tool→retrieving / compose→generating）
 ///   - `tool_result` → 取出商品 ID，调 `/products` 补全完整数据后以 `.products` 透出
 ///   - `narrative`   → 结构化流式片段：opening(逐字) / item(单款解说) / summary(结尾总结) / followup(单条追问)
@@ -801,11 +803,40 @@ final class RESTAgentService: AgentServicing {
 
     func cancel(sessionID: String) async {}
 
+    // Persist before starting the network task. A rapid follow-up or an offline
+    // stop retries this same acknowledgement before resolving product positions.
+    @MainActor
+    func confirmDisplay(sessionID: String, turnID: String, productIDs: [String]) {
+        let body: [String: Any] = ["session_id": sessionID, "turn_id": turnID, "product_ids": productIDs]
+        guard let data = try? JSONSerialization.data(withJSONObject: body) else { return }
+        UserDefaults.standard.set(data, forKey: "pendingDisplay." + sessionID)
+        Task { try? await flushDisplay(sessionID: sessionID) }
+    }
+
+    @MainActor
+    private func flushDisplay(sessionID: String) async throws {
+        let key = "pendingDisplay." + sessionID
+        guard let data = UserDefaults.standard.data(forKey: key) else { return }
+        var request = URLRequest(url: baseURL.appendingPathComponent("chat/display"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        request.timeoutInterval = 10
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw RESTServiceError.invalidResponse
+        }
+        if UserDefaults.standard.data(forKey: key) == data {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     private func run(
         request payload: AgentRequestPayload,
         continuation: AsyncThrowingStream<AgentStreamEventPayload, Error>.Continuation
     ) async throws {
         var urlRequest = URLRequest(url: baseURL.appendingPathComponent("chat/stream"))
+        urlRequest.setValue(payload.clientMessageID, forHTTPHeaderField: "Idempotency-Key")
         urlRequest.httpMethod = "POST"
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -813,7 +844,11 @@ final class RESTAgentService: AgentServicing {
         let storedSession = await sessionStore.current()
         let resolvedSession = payload.sessionID ?? storedSession
         var body: [String: Any] = ["query": payload.text, "user_id": payload.userID]
-        if let resolvedSession { body["session_id"] = resolvedSession }
+        if let resolvedSession {
+            try await flushDisplay(sessionID: resolvedSession)
+            body["session_id"] = resolvedSession
+            body["confirm_display"] = true
+        }
         if let image = payload.imageBase64 { body["image_base64"] = image }
         urlRequest.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -833,6 +868,7 @@ final class RESTAgentService: AgentServicing {
                 try Task.checkCancellation()
                 try await dispatch(event: raw.event, data: raw.data, continuation: continuation)
             }
+            try Task.checkCancellation()
         } catch {
             task.cancel()
             urlSession.invalidateAndCancel()
@@ -853,6 +889,9 @@ final class RESTAgentService: AgentServicing {
             if let obj = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                let sid = obj["session_id"] as? String {
                 await sessionStore.update(sid)
+                if obj["display_ack"] as? Bool == true, let turnID = obj["turn_id"] as? String {
+                    continuation.yield(AgentStreamEventPayload(type: .turnStarted, traceID: turnID))
+                }
             }
 
         case "status":
@@ -1098,7 +1137,7 @@ final class RESTAgentService: AgentServicing {
         }
 
         let action = payload["action"] as? String
-        if action == "checkout" {
+        if action == "checkout" && payload["cart"] == nil {
             return emptyCartSnapshot()
         }
 

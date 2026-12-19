@@ -1,9 +1,9 @@
-"""Tests run against a copy of the demo database, never the developer's own."""
+"""Tests run against a fresh fixture database, never the developer's own."""
 
 from catalog_config import DEMO_DB_PATH, STORAGE_DIR
 
 
-def test_app_stores_point_at_the_test_copy():
+def test_app_stores_point_at_the_fixture():
     from api import main
     from store.product_store import DEFAULT_DB_PATH
 

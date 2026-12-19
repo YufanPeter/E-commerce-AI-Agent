@@ -16,6 +16,11 @@ from __future__ import annotations
       "把这款加进来"应当能直接成交，需要换规格再说"要XX色的"。
 """
 
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from copy import copy
+import hashlib
+import json
 import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -90,15 +95,70 @@ class CartNotFoundError(Exception):
     """Raised for a missing product or cart line and translated by the tool."""
 
 
+class IdempotencyConflict(Exception):
+    """The same request identifier was used with different parameters."""
+
+
 class CartStore:
     def __init__(self, db_path: Path = DEFAULT_DB_PATH) -> None:
         self.db_path = db_path
+        self._transaction: sqlite3.Connection | None = None
+
+    @contextmanager
+    def _connection(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        if self._transaction is not None:
+            yield self._transaction
+            return
+        with closing(self._connect()) as conn, conn:
+            if write:
+                conn.execute("BEGIN IMMEDIATE")
+            yield conn
+
+    @contextmanager
+    def atomic(self) -> Iterator[CartStore]:
+        """Bind a private store to one transaction. Never mutate the shared tool's store."""
+        with self._connection(write=True) as conn:
+            bound = copy(self)
+            bound._transaction = conn
+            yield bound
+
+    def execute_once(
+        self, scope: str, key: str | None, params: dict[str, Any],
+        execute: Callable[[CartStore], dict[str, Any]],
+    ) -> tuple[dict[str, Any], bool]:
+        """Commit the operation and optional retry receipt in the same write transaction."""
+        with self.atomic() as tx:
+            if not key:
+                return execute(tx), False
+            conn = tx._transaction
+            assert conn is not None
+            fingerprint = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS cart_receipts (
+                    scope TEXT NOT NULL, request_key TEXT NOT NULL, fingerprint TEXT NOT NULL,
+                    result_json TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    PRIMARY KEY(scope, request_key)
+                )
+            """)
+            row = conn.execute(
+                "SELECT * FROM cart_receipts WHERE scope=? AND request_key=?", (scope, key)
+            ).fetchone()
+            if row:
+                if row["fingerprint"] != fingerprint:
+                    raise IdempotencyConflict("Idempotency key already used with a different request.")
+                return json.loads(row["result_json"]), True
+            result = execute(tx)
+            conn.execute(
+                "INSERT INTO cart_receipts(scope, request_key, fingerprint, result_json) VALUES (?,?,?,?)",
+                (scope, key, fingerprint, json.dumps(result, ensure_ascii=False)),
+            )
+            return result, False
 
     # ------------------------------ Read ------------------------------
 
     def list_items(self, user_id: str = DEMO_USER_ID) -> list[CartLine]:
         """Return cart lines in insertion order with joined product titles."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 """
                 SELECT c.cart_item_id, c.product_id, c.sku_id, c.selected_options_json,
@@ -117,7 +177,7 @@ class CartStore:
 
         More than one result tells ``CartTool`` to request a specification selection.
         """
-        with self._connect() as conn:
+        with self._connection() as conn:
             rows = conn.execute(
                 "SELECT sku_id, properties_json, price, stock_qty FROM product_skus "
                 "WHERE product_id = ? AND status = 'active' "
@@ -136,7 +196,7 @@ class CartStore:
 
     def product_title(self, product_id: str) -> str:
         """Return a product title, falling back to its ID when absent."""
-        with self._connect() as conn:
+        with self._connection() as conn:
             row = conn.execute(
                 "SELECT title FROM products WHERE product_id = ?", (product_id,)
             ).fetchone()
@@ -158,7 +218,7 @@ class CartStore:
         """
         if quantity <= 0:
             quantity = 1
-        with self._connect() as conn:
+        with self._connection(write=True) as conn:
             sku = self._resolve_sku(conn, product_id, sku_id)
             if sku is None:
                 raise CartNotFoundError(t("cart.error.no_sku", product_id=product_id))
@@ -177,7 +237,6 @@ class CartStore:
                 (user_id, product_id, sku["sku_id"], sku["properties_json"],
                  quantity, float(sku["price"])),
             )
-            conn.commit()
             row = conn.execute(
                 """
                 SELECT c.cart_item_id, c.product_id, c.sku_id, c.selected_options_json,
@@ -196,7 +255,7 @@ class CartStore:
         if quantity <= 0:
             self.remove_item(cart_item_id, user_id)
             return None
-        with self._connect() as conn:
+        with self._connection(write=True) as conn:
             stock = conn.execute(
                 """
                 SELECT s.stock_qty FROM cart_items c JOIN product_skus s ON s.sku_id = c.sku_id
@@ -212,7 +271,6 @@ class CartStore:
             )
             if cur.rowcount == 0:
                 raise CartNotFoundError(t("cart.error.no_line", cart_item_id=cart_item_id))
-            conn.commit()
             row = conn.execute(
                 """
                 SELECT c.cart_item_id, c.product_id, c.sku_id, c.selected_options_json,
@@ -226,7 +284,7 @@ class CartStore:
 
     def change_sku(self, cart_item_id: int, sku_id: str, user_id: str = DEMO_USER_ID) -> CartLine:
         """Move a line to another SKU of the same product, merging if that SKU is already there."""
-        with self._connect() as conn:
+        with self._connection(write=True) as conn:
             line = conn.execute(
                 "SELECT product_id, quantity FROM cart_items WHERE cart_item_id = ? AND user_id = ?",
                 (cart_item_id, user_id),
@@ -249,7 +307,6 @@ class CartStore:
                 "UPDATE cart_items SET sku_id = ?, selected_options_json = ?, unit_price = ?, quantity = ? WHERE cart_item_id = ?",
                 (sku["sku_id"], sku["properties_json"], float(sku["price"]), quantity, cart_item_id),
             )
-            conn.commit()
             row = conn.execute(
                 """
                 SELECT c.cart_item_id, c.product_id, c.sku_id, c.selected_options_json,
@@ -262,18 +319,16 @@ class CartStore:
         return self._line_from_row(row)
 
     def remove_item(self, cart_item_id: int, user_id: str = DEMO_USER_ID) -> bool:
-        with self._connect() as conn:
+        with self._connection(write=True) as conn:
             cur = conn.execute(
                 "DELETE FROM cart_items WHERE cart_item_id = ? AND user_id = ?",
                 (cart_item_id, user_id),
             )
-            conn.commit()
             return cur.rowcount > 0
 
     def clear(self, user_id: str = DEMO_USER_ID) -> int:
-        with self._connect() as conn:
+        with self._connection(write=True) as conn:
             cur = conn.execute("DELETE FROM cart_items WHERE user_id = ?", (user_id,))
-            conn.commit()
             return cur.rowcount
 
     # ------------------------------ Checkout ------------------------------
@@ -292,15 +347,19 @@ class CartStore:
         历史订单和「再买一次」按它查。cart_item_ids 指定下单哪几行，不传则取勾选项。
         价格按当前 SKU 价格结算，不用加车时的价格。
         """
-        lines = self.list_items(user_id)
-        if cart_item_ids is not None:
-            wanted = set(cart_item_ids)
-            lines = [line for line in lines if line.cart_item_id in wanted]
-        else:
-            lines = [line for line in lines if line.selected]
-        if not lines:
-            raise CartNotFoundError(t("cart.error.nothing_to_order"))
-        with self._connect() as conn:
+        with self.atomic() as tx:
+            conn = tx._transaction
+            assert conn is not None
+            lines = tx.list_items(user_id)
+            if cart_item_ids is not None:
+                wanted = set(cart_item_ids)
+                lines = [line for line in lines if line.cart_item_id in wanted]
+                if len(lines) != len(wanted):
+                    raise CartNotFoundError(t("cart.changed"))
+            else:
+                lines = [line for line in lines if line.selected]
+            if not lines:
+                raise CartNotFoundError(t("cart.error.nothing_to_order"))
             lines = [self._reprice(conn, line) for line in lines]
             total = round(sum(line.subtotal for line in lines), 2)
             order_id, created_at = insert_order(
@@ -315,7 +374,6 @@ class CartStore:
                     "DELETE FROM cart_items WHERE cart_item_id = ? AND user_id = ?",
                     [(line.cart_item_id, user_id) for line in lines],
                 )
-            conn.commit()
         return OrderSummary(
             order_id=order_id,
             address=address,

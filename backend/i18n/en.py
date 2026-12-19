@@ -61,6 +61,7 @@ MESSAGES: dict[str, str] = {
     'cart.spec_changed': 'Changed “{title}”{spec}. Your cart total is {money}.',
     'cart.spec_not_found': 'Which option would you like for “{title}”? Available: {options}.',
     'cart.spec_unavailable': '“{title}” is not available in {spec}. Available: {options}.',
+    'cart.changed': 'The cart has changed. Please check the updated items and try again.',
     'cart.ask_which_line': 'Which item in your cart should I change? Try “Change the first item to large”.',
     'cart.ask_quantity': 'What quantity would you like? For example, “Change the first item to 2”.',
     'cart.quantity_removed': 'Removed “{title}” from your cart.',

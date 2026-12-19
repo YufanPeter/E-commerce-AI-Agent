@@ -8,7 +8,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 STORAGE_DIR = PROJECT_ROOT / "backend" / "storage"
 AMAZON_DATA_DIR = PROJECT_ROOT / "amazon_dense_10k"
-# The demo catalog also holds sessions, carts and memory; tests point it at a copy.
+# Retained for regression fixtures. Production defaults to the versioned Amazon catalog.
 DEMO_DB_PATH = Path(
     os.environ.get("CARTPILOT_DEMO_DB") or STORAGE_DIR / "ecommerce_agent.sqlite3"
 ).expanduser().resolve()
@@ -16,6 +16,7 @@ AMAZON_DB_PATH = Path(
     os.environ.get("CARTPILOT_AMAZON_DB") or STORAGE_DIR / "amazon" / "v2" / "catalog.sqlite3"
 ).expanduser().resolve()
 AMAZON_INDEX_DIR = Path(os.environ.get("CARTPILOT_AMAZON_INDEX", AMAZON_DB_PATH.parent / "chroma"))
+AMAZON_SCHEMA_VERSION = "amazon-catalog-v2"
 AMAZON_PRODUCT_COLLECTION = "amazon_products_v1"
 AMAZON_REVIEW_COLLECTION = "amazon_reviews_v1"
 
@@ -122,7 +123,7 @@ def _amazon_profile() -> CatalogProfile:
 
 _PROFILES = {"demo": _demo_profile, "amazon": _amazon_profile}
 
-CATALOG_MODE = os.environ.get("CARTPILOT_CATALOG", "demo").strip().lower()
+CATALOG_MODE = os.environ.get("CARTPILOT_CATALOG", "amazon").strip().lower()
 if CATALOG_MODE not in _PROFILES:
     raise ValueError("CARTPILOT_CATALOG must be demo or amazon")
 

@@ -25,7 +25,7 @@ RUN set -eu; \
       sed -i 's|deb.debian.org|mirrors.ivolces.com|g; s|security.debian.org|mirrors.ivolces.com|g' /etc/apt/sources.list; \
     fi; \
     apt-get update \
-    && apt-get install -y --no-install-recommends build-essential \
+    && apt-get install -y --no-install-recommends build-essential curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt /app/backend/requirements.txt
@@ -34,7 +34,6 @@ RUN pip install --upgrade pip \
        -r /app/backend/requirements.txt
 
 COPY backend /app/backend
-COPY data /app/data
 
 WORKDIR /app/backend
 

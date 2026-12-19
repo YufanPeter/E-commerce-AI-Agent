@@ -18,7 +18,8 @@ import re
 import sqlite3
 import threading
 from collections.abc import AsyncIterator, Iterator
-from typing import Any
+from contextlib import asynccontextmanager, closing
+from typing import Annotated, Any
 
 # Configure the environment before importing Chroma or sentence-transformers.
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
@@ -27,7 +28,7 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
 
 import anyio
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.concurrency import iterate_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -36,13 +37,14 @@ from agent import conversation_digest, memory_service
 from api import hot_queries
 from api import products as products_router
 from api.hot_queries import _HOT_PAIRS_SQL, _hot_search_term  # noqa: F401 - imported by tests
-from catalog_config import PROFILE
+from api.turns import SessionTurnGate as _SessionTurnGate, Turn
+from catalog_config import AMAZON_SCHEMA_VERSION, PROFILE
 from i18n import en as english
 from i18n import is_english, t
-from store.cart_store import CartNotFoundError, CartStockError, CartStore
+from store.cart_store import CartNotFoundError, CartStockError, CartStore, IdempotencyConflict
 from store.order_store import OrderStore
 from store.feedback_store import FeedbackStore
-from store.session_store import SqliteSessionStore
+from store.session_store import SessionConflict, SqliteSessionStore
 from store.user_memory_store import UserMemoryStore, UserPreference
 
 
@@ -60,7 +62,17 @@ logging.basicConfig(
 # Pydantic request and response models.
 # ---------------------------------------------------------------------------
 
+RequestKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
+
+
+class DisplayConfirmation(BaseModel):
+    session_id: str = Field(min_length=1)
+    turn_id: str = Field(min_length=1)
+    product_ids: list[str] = Field(max_length=100)
+
+
 class ChatRequest(BaseModel):
+    confirm_display: bool = False
     query: str = Field(..., description="Natural-language user query")
     session_id: str | None = Field(None, description="Session ID; omitted to create one")
     user_id: str | None = Field(None, description="User ID for cross-session preferences")
@@ -156,7 +168,13 @@ class MemorySettingsRequest(BaseModel):
 # Application and session management.
 # ---------------------------------------------------------------------------
 
-app = FastAPI(title="E-commerce AI Agent", version="0.2.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    _warmup()
+    yield
+
+
+app = FastAPI(title="E-commerce AI Agent", version="0.2.0", lifespan=_lifespan)
 
 # Product detail and batch-query endpoints.
 app.include_router(products_router.router)
@@ -183,8 +201,27 @@ async def http_exception_handler(_request: Request, exc: HTTPException) -> JSONR
     return JSONResponse(status_code=exc.status_code, content=detail)
 
 
-if PROFILE.requires_prebuilt_db and not PROFILE.db_path.is_file():
-    raise RuntimeError("Amazon catalog not found. Run bash scripts/start_amazon.sh to build it first.")
+def _check_catalog() -> None:
+    """Reject stale snapshots before initializing writable stores."""
+    if not PROFILE.requires_prebuilt_db:
+        return
+    with closing(sqlite3.connect(f"{PROFILE.db_path.as_uri()}?mode=ro", uri=True)) as conn:
+        version = conn.execute("SELECT value FROM catalog_build_info WHERE key = 'schema_version'").fetchone()
+        if version != (AMAZON_SCHEMA_VERSION,):
+            raise ValueError(f"Expected {AMAZON_SCHEMA_VERSION}")
+        if not conn.execute(
+            "SELECT 1 FROM amazon_product_metadata a JOIN products p USING (product_id) "
+            "WHERE p.base_price = a.price_usd LIMIT 1"
+        ).fetchone():
+            raise ValueError("Amazon USD catalog is empty")
+
+
+try:
+    _check_catalog()
+except (sqlite3.Error, ValueError) as exc:
+    raise RuntimeError(
+        f"Missing or incompatible Amazon v2 catalog at {PROFILE.db_path}. See backend/README.md."
+    ) from exc
 
 _sessions = SqliteSessionStore()
 _user_memory = UserMemoryStore()
@@ -207,73 +244,6 @@ def _get_agent() -> Any:
 
             _agent = Agent()
     return _agent
-
-
-class _StreamTurn:
-    """一个正在跑的流式回合。"""
-
-    def __init__(self, query: str, replay: list[str]) -> None:
-        self.query = query
-        # 卡住被放弃的旧回合的问题。它们没来得及保存，新回合要补进历史才能接上需求。
-        self.replay = replay
-        self.finished = threading.Event()
-        self.abandoned = False
-        self.saving = False
-
-
-class _SessionTurnGate:
-    """同一会话同时只跑一个流式回合。
-
-    用户边跑边改时，旧回合可能还卡在模型或工具调用里。会话是整段读写的，
-    不等旧回合保存完就加载，两边会互相覆盖。但也不能让用户一直等：
-    超过等待时间就放弃旧回合，它不再保存，它的问题交给新回合补进历史。
-    只在进程内生效，多 Worker 部署需要换成 Redis 锁。
-    """
-
-    def __init__(self, wait_seconds: float = 3.0, save_grace_seconds: float = 2.0) -> None:
-        self._wait_seconds = wait_seconds
-        self._save_grace_seconds = save_grace_seconds
-        self._lock = threading.Lock()
-        self._active: dict[str, _StreamTurn] = {}
-
-    def begin(self, session_id: str | None, query: str = "") -> _StreamTurn | None:
-        if not session_id:
-            return None
-        with self._lock:
-            prior = self._active.get(session_id)
-        replay: list[str] = []
-        if prior is not None and not prior.finished.wait(self._wait_seconds):
-            with self._lock:
-                is_saving = prior.saving
-                if not is_saving:
-                    prior.abandoned = True
-                    replay = [*prior.replay, prior.query]
-            if is_saving:
-                prior.finished.wait(self._save_grace_seconds)
-            else:
-                logger.warning("session %s: abandoned a stuck turn for the new one", session_id)
-        turn = _StreamTurn(query, replay)
-        with self._lock:
-            self._active[session_id] = turn
-        return turn
-
-    def claim_save(self, turn: _StreamTurn | None) -> bool:
-        """旧回合保存前调用。已被放弃的回合不能再写会话，否则会盖掉新回合。"""
-        if turn is None:
-            return True
-        with self._lock:
-            if turn.abandoned:
-                return False
-            turn.saving = True
-            return True
-
-    def finish(self, session_id: str | None, turn: _StreamTurn | None) -> None:
-        if not session_id or turn is None:
-            return
-        turn.finished.set()
-        with self._lock:
-            if self._active.get(session_id) is turn:
-                del self._active[session_id]
 
 
 _turn_gate = _SessionTurnGate()
@@ -336,7 +306,6 @@ def _remember_before_turn(query: str, session: Any) -> list[dict[str, Any]]:
     return memory.events
 
 
-@app.on_event("startup")
 def _warmup() -> None:
     """Warm the agent, search service, embeddings, and reranker in a background thread.
 
@@ -364,14 +333,15 @@ def _warmup() -> None:
             _get_agent()
             svc = get_search_service()
             # Run one real retrieval to initialize embeddings and the reranking client.
-            svc.search("预热查询", top_k_products=1)
+            svc.search("smartwatches" if is_english() else "预热查询", top_k_products=1)
             # 拍照找货的视觉索引（百炼主索引）也提前读进内存，否则首次图搜多等 1-2s
-            try:
-                from search.visual_index import get_visual_index
+            if PROFILE.capabilities.image_similarity:
+                try:
+                    from search.visual_index import get_visual_index
 
-                get_visual_index("dashscope")
-            except Exception as exc:  # noqa: BLE001 - 没建视觉索引时图搜会自行退化为纯文本
-                logger.warning("视觉索引预热跳过：%r", exc)
+                    get_visual_index("dashscope")
+                except Exception as exc:  # noqa: BLE001 - 没建视觉索引时图搜会自行退化为纯文本
+                    logger.warning("视觉索引预热跳过：%r", exc)
             _warmup_status.update(status="ready", message="Agent/SearchService warmup completed.")
             logger.info("Warmup done: models are hot.")
             if os.getenv("HOT_QUERY_WARMUP", "1").strip().lower() not in {"0", "false", "no", "off"}:
@@ -380,7 +350,7 @@ def _warmup() -> None:
                                  name="hot-query-warmup", daemon=True).start()
         except Exception as exc:  # noqa: BLE001 - warmup must not prevent startup
             _warmup_status.update(status="failed", message=f"Warmup failed: {type(exc).__name__}: {exc}")
-        logger.exception("Warmup failed; the service remains available but the first query will be slower")
+            logger.exception("Warmup failed; the service remains available but the first query will be slower")
 
     threading.Thread(target=_run, name="warmup", daemon=True).start()
 
@@ -391,19 +361,10 @@ def _warmup() -> None:
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    if PROFILE.requires_prebuilt_db:
-        try:
-            from contextlib import closing
-
-            with closing(sqlite3.connect(f"{PROFILE.db_path.as_uri()}?mode=ro", uri=True)) as conn:
-                row = conn.execute(
-                    "SELECT 1 FROM amazon_product_metadata a JOIN products p USING (product_id) "
-                    "WHERE p.base_price = a.price_usd LIMIT 1"
-                ).fetchone()
-            if row is None:
-                raise ValueError("Amazon USD catalog is empty")
-        except (sqlite3.Error, ValueError) as exc:
-            raise HTTPException(status_code=503, detail="Build the Amazon USD catalog before starting the backend.") from exc
+    try:
+        _check_catalog()
+    except (sqlite3.Error, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Amazon v2 catalog unavailable.") from exc
     return {"status": "ok"}
 
 
@@ -538,26 +499,64 @@ def clear_memory(user_id: str) -> dict[str, Any]:
     return memory_service.build_view(_user_memory, clean_user_id)
 
 
+@app.exception_handler(IdempotencyConflict)
+@app.exception_handler(SessionConflict)
+async def session_conflict(request: Request, exc: SessionConflict | IdempotencyConflict) -> JSONResponse:
+    return await http_exception_handler(request, HTTPException(status_code=409, detail=str(exc)))
+
+
+def _prepare_turn(turn: Turn, req: ChatRequest, request_key: str | None) -> list[dict[str, Any]]:
+    turn.session.pending_display = None
+    turn.session.request_key = request_key
+    _attach_user_memory(turn.session, req.user_id)
+    return _remember_before_turn(req.query, turn.session)
+
+
+def _commit_turn(turn: Turn, req: ChatRequest, status: str = "completed") -> None:
+    turn.commit(status)
+    session = turn.session
+    # Do not publish events for a superseded turn or an unseen search.
+    payload = (turn.result or {}).get("payload") or {}
+    if (turn.result and not payload.get("replayed") and not payload.get("error")
+            and (status == "completed" or turn.result.get("tool_name") == "cart")):
+        memory_service.record_turn(_user_memory, session.user_id, session.session_id, turn.result, req.query)
+    conversation_digest.update_digest(_user_memory, session)
+
+
+@app.post("/chat/display")
+def confirm_chat_display(req: DisplayConfirmation) -> dict[str, Any]:
+    from agent.turn_state import confirm_display
+
+    with _turn_gate.display_update(req.session_id):
+        session = _sessions.get_or_create(req.session_id)
+        try:
+            applied = confirm_display(session, req.turn_id, req.product_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if applied:
+            _sessions.save(session)
+        return {"applied": applied, "revision": session.revision}
+
+
 @app.post("/chat", response_model=ChatResponse)
-def chat(req: ChatRequest) -> ChatResponse:
+def chat(req: ChatRequest, request_key: RequestKey = None) -> ChatResponse:
     if not req.query or not req.query.strip():
         raise HTTPException(status_code=400, detail="query 不能为空")
-    session = _sessions.get_or_create(req.session_id)
-    _attach_user_memory(session, req.user_id)
-    memory_updates = _remember_before_turn(req.query, session)
-    resp = _get_agent().handle_turn(req.query, session)
-    memory_service.record_turn(_user_memory, session.user_id, session.session_id, resp.tool_result.to_dict(), req.query)
-    if memory_updates:
-        resp.trace["memory_updates"] = memory_updates
-    _sessions.save(session)  # Persist the turn so context survives a restart.
-    conversation_digest.update_digest(_user_memory, session)
-    return ChatResponse(
-        session_id=session.session_id,
-        decision=resp.decision.to_dict(),
-        tool_result=resp.tool_result.to_dict(),
-        narrative=resp.narrative,
-        trace=resp.trace,
-    )
+    with _turn_gate.open(_sessions, req.session_id, req.query) as turn:
+        memory_updates = _prepare_turn(turn, req, request_key)
+        resp = _get_agent().handle_turn(req.query, turn.session)
+        turn.result = resp.tool_result.to_dict()
+        _commit_turn(turn, req)
+        if memory_updates:
+            resp.trace["memory_updates"] = memory_updates
+        resp.trace.update(turn_id=turn.turn_id, revision=turn.session.revision)
+        return ChatResponse(
+            session_id=turn.session.session_id,
+            decision=resp.decision.to_dict(),
+            tool_result=turn.result,
+            narrative=resp.narrative,
+            trace=resp.trace,
+        )
 
 
 def _resolve_image(req: ChatRequest) -> str | None:
@@ -577,7 +576,7 @@ def _resolve_image(req: ChatRequest) -> str | None:
 
 
 @app.post("/chat/stream")
-def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
+def chat_stream(req: ChatRequest, request: Request, request_key: RequestKey = None) -> StreamingResponse:
     """SSE 流式端点。
 
     Each event ends with ``\\n\\n``:
@@ -599,70 +598,68 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
     """
     if not PROFILE.capabilities.vision and _resolve_image(req):
         raise HTTPException(status_code=422, detail="Image matching is not configured for the Amazon catalog. Describe the product in English instead.")
-    turn = _turn_gate.begin(req.session_id, req.query or "（发了一张图片）")
-    try:
-        session = _sessions.get_or_create(req.session_id)
-        if turn is not None and turn.replay:
-            from agent.orchestrator import record_abandoned_turn
-
-            for abandoned_query in turn.replay:
-                record_abandoned_turn(session, abandoned_query)
-        _attach_user_memory(session, req.user_id)
-        memory_updates = _remember_before_turn(req.query, session)
-        agent = _get_agent()
-        image = _resolve_image(req)
-        image_base = products_router.image_base_url(request)
-    except BaseException:
-        _turn_gate.finish(req.session_id, turn)
-        raise
+    image = _resolve_image(req)
+    image_base = products_router.image_base_url(request)
 
     def _format_sse(event: str, payload: Any) -> str:
         data = json.dumps(payload, ensure_ascii=False)
         return f"event: {event}\ndata: {data}\n\n"
 
     def _generator():
-        # 首条：先把 session_id 告诉客户端（便于客户端持久化）
-        stream = None
+        # Acquire lazily: a stream closed before its first next() owns no lease.
         try:
-            yield _format_sse("session", {"session_id": session.session_id})
-            # 有图 → 走图搜（拍照找货）；query 作为随图附带文字（可空）
-            if image:
-                stream = agent.handle_image_turn_stream(
-                    image, session, hint_text=req.query
-                )
-            else:
-                stream = agent.handle_turn_stream(req.query, session)
-            for ev in stream:
-                if turn is not None and turn.abandoned:
-                    break
-                # done 之前抽取本轮偏好更新并推送 memory_update（前端横幅依赖）
-                if ev["type"] == "done":
-                    for memory_event in memory_updates:
-                        yield _format_sse("memory_update", memory_event)
-                if ev["type"] == "tool_result":
-                    memory_service.record_turn(
-                        _user_memory, session.user_id, session.session_id, ev["data"] or {}, req.query
-                    )
-                    # 对比表等 Agent 层产物里的商品图改成后端自己的 /images/{id}
-                    products_router.absolutize_image_urls(
-                        (ev["data"] or {}).get("payload"), image_base
-                    )
-                    products_router.warm_highlights((ev["data"] or {}).get("payload"))
-                yield _format_sse(ev["type"], ev["data"])
-        except Exception as exc:  # noqa: BLE001 - every stream failure reaches the client
+            with _turn_gate.open(_sessions, req.session_id, req.query or t("image.display")) as turn:
+                session = turn.session
+                meta = {"session_id": session.session_id, "turn_id": turn.turn_id}
+                if req.confirm_display:
+                    meta["display_ack"] = True
+                yield _format_sse("session", meta)
+                if turn.lease.abandoned:
+                    return
+                memory_updates = _prepare_turn(turn, req, request_key)
+                before = session.task.to_dict() if req.confirm_display else None
+                agent = _get_agent()
+                stream = (agent.handle_image_turn_stream(image, session, hint_text=req.query)
+                          if image else agent.handle_turn_stream(req.query, session))
+                done = None
+                status = "interrupted"
+                try:
+                    for ev in stream:
+                        if turn.lease.abandoned:
+                            return
+                        if ev["type"] == "done":
+                            done = ev["data"] or {}
+                            break
+                        if ev["type"] == "tool_result":
+                            turn.result = ev["data"] or {}
+                            payload = turn.result.get("payload")
+                            products_router.absolutize_image_urls(payload, image_base)
+                            products_router.warm_highlights(payload)
+                        yield _format_sse(ev["type"], ev["data"])
+                except (IdempotencyConflict, SessionConflict):
+                    status = "rejected"
+                    raise
+                except Exception:
+                    status = "failed"
+                    raise
+                finally:
+                    stream.close()  # Finalize partial display state before persisting.
+                    if (before and session.task.active_view.kind == "search"
+                            and session.task.active_view.version != before["active_view"]["version"]
+                            and (turn.result or {}).get("tool_name") not in {None, "cart", "compare", "product_detail"}):
+                        session.pending_display = {"turn_id": turn.turn_id, "before": before}
+                    if done is None and not turn.lease.abandoned and status != "rejected":
+                        _commit_turn(turn, req, status)
+                if done is None:
+                    raise RuntimeError("Stream ended before completion")
+                _commit_turn(turn, req)
+                done.update(turn_id=turn.turn_id, revision=session.revision)
+            for memory_event in memory_updates:
+                yield _format_sse("memory_update", memory_event)
+            yield _format_sse("done", done)
+        except Exception as exc:  # SSE headers are already sent.
             logger.exception("Stream pipeline crashed")
             yield _format_sse("error", {"message": f"{type(exc).__name__}: {exc}"})
-        finally:
-            # 先关闭 Agent 流：客户端中断时半截回合在这一步写入 session。
-            # 之后再持久化，history + working_memory 才是完整的，重启可恢复。
-            try:
-                if stream is not None:
-                    stream.close()
-                if _turn_gate.claim_save(turn):
-                    _sessions.save(session)
-                    conversation_digest.update_digest(_user_memory, session)
-            finally:
-                _turn_gate.finish(req.session_id, turn)
 
     headers = {
         "Cache-Control": "no-cache, no-transform",
@@ -679,7 +676,7 @@ def chat_stream(req: ChatRequest, request: Request) -> StreamingResponse:
 
 @app.post("/sessions/{session_id}/reset")
 def reset_session(session_id: str) -> dict[str, str]:
-    _sessions.reset(session_id)
+    _turn_gate.reset(_sessions, session_id)
     return {"status": "reset", "session_id": session_id}
 
 
@@ -713,7 +710,7 @@ def _cart_item_id(value: str | None) -> int:
 
 
 @app.post("/cart/mutate")
-def mutate_cart(req: CartMutationRequest) -> dict[str, Any]:
+def mutate_cart(req: CartMutationRequest, request_key: RequestKey = None) -> dict[str, Any]:
     """Apply a deterministic cart mutation and return the latest snapshot."""
     store = CartStore()
     action = req.action
@@ -721,8 +718,15 @@ def mutate_cart(req: CartMutationRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=products_router.error_payload(
             "PRODUCT_NOT_PURCHASABLE", t("cart.unavailable"), retryable=False,
         ))
+
+    def apply(tx: CartStore) -> dict[str, Any]:
+        _apply_cart_mutation(tx, req)
+        return {}
+
     try:
-        _apply_cart_mutation(store, req)
+        store.execute_once("mutate", request_key, req.model_dump(), apply)
+    except CartNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except CartStockError as exc:
         raise HTTPException(status_code=409, detail=products_router.error_payload(
             "OUT_OF_STOCK", str(exc), retryable=False,
@@ -758,6 +762,8 @@ def _apply_cart_mutation(store: CartStore, req: CartMutationRequest) -> None:
         )
         if current is None:
             raise HTTPException(status_code=404, detail="购物车商品不存在")
+        if current.product_id != req.productID:
+            raise HTTPException(status_code=409, detail=t("cart.changed"))
         quantity = req.quantity or current.quantity
         if req.skuID == current.sku_id:
             store.set_quantity(old_id, quantity)
@@ -770,26 +776,29 @@ def _apply_cart_mutation(store: CartStore, req: CartMutationRequest) -> None:
 
 
 @app.post("/cart/checkout")
-def checkout_cart(req: CheckoutRequest) -> dict[str, Any]:
+def checkout_cart(req: CheckoutRequest, request_key: RequestKey = None) -> dict[str, Any]:
     """购物车页下单：写入订单并移出已下单的行，返回订单和最新购物车。"""
     from store.cart_store import DEFAULT_ADDRESS
 
     store = CartStore()
     user_id = (req.user_id or "").strip() or None
-    try:
-        order = store.build_order(
-            address=(req.address or DEFAULT_ADDRESS),
-            order_user_id=user_id,
+
+    def checkout(tx: CartStore) -> dict[str, Any]:
+        return tx.build_order(
+            address=req.address or DEFAULT_ADDRESS, order_user_id=user_id,
             cart_item_ids=[_cart_item_id(value) for value in req.cart_item_ids] or None,
-        )
+        ).to_dict()
+
+    try:
+        order_payload, replayed = store.execute_once("checkout", request_key, req.model_dump(), checkout)
     except (CartNotFoundError, CartStockError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    order_payload = order.to_dict()
-    memory_service.record_turn(
-        _user_memory, user_id, None,
-        {"tool_name": "cart", "payload": {"action": "checkout", "order": order_payload}},
-        "购物车结算",
-    )
+    if not replayed:
+        memory_service.record_turn(
+            _user_memory, user_id, None,
+            {"tool_name": "cart", "payload": {"action": "checkout", "order": order_payload}},
+            "购物车结算",
+        )
     return {"order": order_payload, **_cart_response(store)}
 
 

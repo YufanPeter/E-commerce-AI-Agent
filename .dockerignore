@@ -20,5 +20,7 @@ client/**/*.xcuserdata/
 docs/
 *.pdf
 
-# Keep backend/storage in the Docker context when it exists. The runtime needs
-# the prebuilt SQLite and Chroma indexes; secrets still come from env vars.
+# Mount the catalog at runtime. SQLite also contains user history.
+backend/storage/
+amazon_dense_10k/
+data/

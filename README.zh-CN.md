@@ -34,16 +34,20 @@ CartPilot 是一款面向 iOS 的对话式智能导购。用户可以通过文�
 
 ## 核心能力
 
-- **多模态输入：** 支持文字、中文语音识别、相机拍摄和相册选图。
+- **多模态输入：** 支持文字和语音。图片搜索需配置视觉模型并设置 `CARTPILOT_AMAZON_VISION=1`。
 - **对话式导购：** 支持推荐、细化、澄清、对比、商品详情和购物车操作。
 - **上下文与记忆：** 能理解“第二个”等指代，保存会话上下文，并记录可撤销的用户偏好。
 - **混合检索：** 结构化过滤 + Chroma 向量召回 + BM25/RRF + 可选精排。
 - **否定条件：** 在商品级处理“不要含酒精”等排他需求。
 - **事实一致性：** 价格、SKU、库存和购物车总价来自 SQLite，不由大模型生成。
 
-仓库内置 100 个商品和 585 个 SKU，覆盖美妆护肤、数码电子、服饰运动、食品生活四大类目。
+默认使用 Amazon v2 英文商品库，覆盖美妆、电子、服饰运动、家居厨房，共 10,270 件商品、61,708 个模拟 SKU。以美元计价，库存与下单均为模拟。
 
 ## 系统架构
+
+[Agent 回合管理、状态恢复与购物车事务](docs/agent-turns.zh-CN.md)
+
+[Agent 工程路线图 · Harness、Runtime 与 Memory](docs/agent-engineering-roadmap.zh-CN.md)
 
 ```mermaid
 flowchart LR
@@ -79,7 +83,7 @@ cd E-commerce-AI-Agent
 | 能力 | 使用位置 | 接口要求 |
 | --- | --- | --- |
 | 通用多模态大模型 | 意图路由、查询理解、回答生成、图片转检索词 | 兼容 OpenAI Chat API，支持 function calling 和图片输入 |
-| Embedding 模型 | 离线构建 Chroma 索引、在线查询向量化、图片相似度计算 | 文本与图片位于同一向量空间，并兼容当前多模态 embedding 适配器 |
+| Embedding 模型 | 按需构建 Chroma 索引、在线查询向量化 | 文本与图片位于同一向量空间，并兼容当前多模态 embedding 适配器 |
 | Reranking 模型（可选） | 在商品聚合前对召回的证据 chunk 重新排序 | 返回格式兼容当前 reranker 适配器 |
 
 `LLM_PROVIDER` 决定主对话 provider（`deepseek`、`dashscope` 或 `ark`），其余已配置的 provider 自动作为 fallback。完整选项见 `.env.example`。
@@ -102,21 +106,16 @@ USE_RERANK=1
 
 ### 3. 安装依赖并初始化数据
 
-全新 clone 后需要生成一次本地 SQLite 数据库与 Chroma 元数据：
+已有 `backend/storage/amazon/v2/catalog.sqlite3` 时直接启动。首次建库需要自行提供仓库根目录下的 `amazon_dense_10k/`。以下命令离线导入，跳过模型属性核验。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
-
-cd backend
-python -m store.import_product_data --reset
-python -m store.import_image_manifest
-python -m rag.build_chroma --reset
-cd ..
+(cd backend && python -m store.import_amazon --skip-verification)
 ```
 
-`rag.build_chroma` 会调用 `.env` 中配置的 embedding 接入点。
+如需模型核验和向量索引，可在首次建库时改用 `bash scripts/build_amazon.sh`，会产生 API 费用。详见[后端说明](backend/README.md)。
 
 ### 4. 启动后端
 
@@ -149,7 +148,7 @@ open client/AIShoppingGuide.xcodeproj
 选择一个 iPhone 模拟器，点击 **Run**，然后尝试：
 
 ```text
-推荐一款 500 元以内、不要含酒精的防晒
+Find smartwatches under $80, no watch bands
 ```
 
 ## 直接调用 API
@@ -159,7 +158,7 @@ FastAPI 交互式文档位于 `http://127.0.0.1:8000/docs`。
 ```bash
 curl -N http://127.0.0.1:8000/chat/stream \
   -H 'Content-Type: application/json' \
-  -d '{"query":"推荐 500 元以内的降噪耳机","user_id":"demo_user"}'
+  -d '{"query":"Noise cancelling headphones under $80","user_id":"local-user"}'
 ```
 
 SSE 会依次返回会话信息、执行进度、结构化工具结果、文本 token、可选偏好更新和最终 `done` 事件。
@@ -184,7 +183,7 @@ client/AIShoppingGuide/
 ├── CartView.swift
 └── PreferenceView.swift
 
-data/          # 商品 JSON 与图片
+amazon_dense_10k/  # 本地 Amazon 原始数据，单独提供
 scripts/       # 本地启动、停止、重启和开发脚本
 ```
 
@@ -193,7 +192,7 @@ scripts/       # 本地启动、停止、重启和开发脚本
 ```bash
 cd backend
 ../.venv/bin/python -m pytest -q
-../.venv/bin/python -m eval.consistency_eval
+../.venv/bin/python -m eval.query_understanding_eval --rules
 ```
 
 更多实现细节见 [系统设计文档](docs/系统设计文档.md)、[backend/README.md](backend/README.md) 和 [客户端说明](client/README.zh-CN.md)。

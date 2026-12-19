@@ -11,11 +11,19 @@ services:
     image: ${IMAGE_REF:-cartpilot-backend:latest}
     container_name: cartpilot-backend
     env_file:
-      - .env
+      - ${ENV_FILE:-.env}
     environment:
       HOST: 0.0.0.0
       PORT: 8000
       USE_RERANK: ${USE_RERANK:-1}
+      CARTPILOT_CATALOG: amazon
+      CARTPILOT_AMAZON_DB: /app/backend/storage/amazon/v2/catalog.sqlite3
+    volumes:
+      - type: bind
+        source: ./storage/amazon/v2
+        target: /app/backend/storage/amazon/v2
+        bind:
+          create_host_path: false
     ports:
       - "${HOST_PORT:-8000}:8000"
     restart: unless-stopped
