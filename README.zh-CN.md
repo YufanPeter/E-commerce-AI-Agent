@@ -1,202 +1,143 @@
-# CartPilot — 多模态电商智能导购 AI Agent
+# CartPilot
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+**基于商品目录的多模态 iOS 智能导购 Agent。**
 
-<p align="center">
-  <img alt="ByteDance 优秀项目" src="https://img.shields.io/badge/ByteDance-优秀项目-F5A623?style=flat&amp;logo=bytedance&amp;logoColor=white">
-  <a href="client/README.zh-CN.md"><img alt="iOS 17+" src="https://img.shields.io/badge/iOS-17%2B-000000?logo=apple&amp;logoColor=white"></a>
-  <a href="#1-环境要求"><img alt="Python 3.10+" src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&amp;logoColor=white"></a>
-  <a href="https://github.com/YufanPeter/E-commerce-AI-Agent/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/YufanPeter/E-commerce-AI-Agent?style=flat&amp;logo=github"></a>
-  <a href="https://github.com/YufanPeter/E-commerce-AI-Agent/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/YufanPeter/E-commerce-AI-Agent?logo=github"></a>
-  <img alt="Repository visitors" src="https://visitor-badge.laobi.icu/badge?page_id=YufanPeter.E-commerce-AI-Agent&amp;left_text=visitors&amp;left_color=%23595959&amp;right_color=%231283C3&amp;logo=github">
-  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-22C55E"></a>
-</p>
+[English](README.md) · [后端文档](backend/README.md) · [客户端文档](client/README.zh-CN.md)
 
-<p align="center">
-  <img src="bytedance.svg" height="35">
-</p>
+CartPilot 将自然语言购物需求转化为有商品依据的推荐、对比与购物车操作。项目由原生 SwiftUI 客户端、FastAPI Agent 后端、混合检索和持久化购物状态构成，曾获字节跳动 AI 全栈挑战赛 Outstanding Project Award。目前默认使用英文 Amazon 商品快照。
 
-<h3 align="center">
-  🏆 字节跳动优秀项目奖
-</h3>
-
-CartPilot 是一款面向 iOS 的对话式智能导购。用户可以通过文字、语音或商品图片表达需求，并在同一段对话中完成推荐、条件细化、商品对比、详情查询和购物车管理。
-
-项目采用原生 SwiftUI 客户端、FastAPI 后端、可控的 `router → tool → composer` Agent、混合 RAG 检索与 SQLite 商品事实库。
-
-## Demo
-
-<p align="center">
-  <a href="assets/demo_pic.png"><img src="assets/demo_pic.png" alt="CartPilot iOS App 首页" width="200"></a>
-</p>
-
-<p align="center"><sub>CartPilot iOS App — 通过文字、语音或商品图片开启导购对话。</sub></p>
-
-## 核心能力
-
-- **多模态输入：** 支持文字和语音。图片搜索需配置视觉模型并设置 `CARTPILOT_AMAZON_VISION=1`。
-- **对话式导购：** 支持推荐、细化、澄清、对比、商品详情和购物车操作。
-- **上下文与记忆：** 能理解“第二个”等指代，保存会话上下文，并记录可撤销的用户偏好。
-- **混合检索：** 结构化过滤 + Chroma 向量召回 + BM25/RRF + 可选精排。
-- **否定条件：** 在商品级处理“不要含酒精”等排他需求。
-- **事实一致性：** 价格、SKU、库存和购物车总价来自 SQLite，不由大模型生成。
-
-默认使用 Amazon v2 英文商品库，覆盖美妆、电子、服饰运动、家居厨房，共 10,270 件商品、61,708 个模拟 SKU。以美元计价，库存与下单均为模拟。
-
-## 系统架构
-
-[Agent 回合管理、状态恢复与购物车事务](docs/agent-turns.zh-CN.md)
-
-[Agent 工程路线图 · Harness、Runtime 与 Memory](docs/agent-engineering-roadmap.zh-CN.md)
+## 架构
 
 ```mermaid
-flowchart LR
-    U["文字 · 语音 · 图片"] --> IOS["SwiftUI iOS App"]
-    IOS <-->|"REST + SSE"| API["FastAPI"]
-    API --> AGENT["Router → Tool → Composer"]
-    AGENT --> SEARCH["查询理解 + 混合 RAG"]
-    SEARCH --> CHROMA["Chroma 向量检索"]
-    SEARCH --> BM25["BM25 + RRF"]
-    SEARCH --> RERANK["可选精排"]
-    AGENT --> DB["SQLite 商品事实 · 会话 · 购物车 · 偏好"]
+flowchart TD
+    Client["SwiftUI · 文字 / 语音 / 图片"] --> API["FastAPI · REST + SSE"]
+    API --> Turn["会话轮次协调"]
+    Turn --> Router["意图路由"]
+    Router --> Exec["校验与工具执行"]
+    Exec --> Search["商品检索"]
+    Exec --> Actions["对比 · 详情 · 购物车 · 记忆"]
+    Search --> Filter["SQLite 硬约束筛选"]
+    Filter --> Recall["BM25 + 可选向量 / 图谱"]
+    Recall --> Rank["排序融合 + 可选重排"]
+    Rank --> Exec
+    Filter --> DB[("SQLite 商品与用户状态")]
+    Actions <--> DB
+    Exec --> Composer["回答生成"]
+    Composer -->|"商品卡片与流式事件"| API
 ```
 
-大模型负责理解意图和组织回答；检索、对比和购物车操作由确定性工具执行，SQLite 始终是商品事实的权威来源。
+- **Agent 执行：** 模型负责理解需求、选择工具；后端基于当前商品视图校验参数，在独立会话草稿中执行并发布有效结果。轮次协调器保护并发购物车写入，并在流式中断时同步实际展示的商品顺序。
+- **检索：** SQLite 决定商品是否满足预算、品牌和已支持属性等硬条件；词法、可选向量及图谱提供候选和证据，再融合排序。
+- **上下文与记忆：** 分离当前购物约束、已展示商品和长期偏好，支持多轮商品指代与偏好查看、确认、拒绝及撤销。
+- **降级能力：** 可选语义服务不可用时使用剩余检索通道；离线规则与关键词支持基础单轮查询。
 
-## 快速开始
+## Amazon V2 商品目录
+
+数据来源：[Amazon Reviews 2023](https://amazon-reviews-2023.github.io/)（UCSD McAuley Lab）。
+
+| 商品 | 叶级类目 | 模拟 SKU | 覆盖范围 |
+| ---: | ---: | ---: | --- |
+| 10,270 | 85 | 61,708 | 美妆护肤、数码电子、服饰运动、家居厨房 |
+
+默认使用英文及美元。价格、库存与结算基于快照或模拟数据，不会提交真实 Amazon 订单。预处理后的数据及生成索引不纳入 Git，需要单独准备；旧中文 `data/` 仅作为回归测试目录。
+
+## 本地运行
+
+**环境：** Python 3.10+（建议 3.11/3.12）；原生客户端需要 macOS、Xcode、iOS 17+。
 
 ```bash
 git clone https://github.com/YufanPeter/E-commerce-AI-Agent.git
 cd E-commerce-AI-Agent
-```
-
-### 1. 环境要求
-
-- macOS、Xcode 15+、iOS 17+ 模拟器
-- Python 3.10+，推荐 Python 3.11 或 3.12
-- 下表所需能力对应的兼容模型 API 凭证
-
-### 2. 配置 API Key
-
-项目使用三类模型能力，但不限定具体模型名称：
-
-| 能力 | 使用位置 | 接口要求 |
-| --- | --- | --- |
-| 通用多模态大模型 | 意图路由、查询理解、回答生成、图片转检索词 | 兼容 OpenAI Chat API，支持 function calling 和图片输入 |
-| Embedding 模型 | 按需构建 Chroma 索引、在线查询向量化 | 文本与图片位于同一向量空间，并兼容当前多模态 embedding 适配器 |
-| Reranking 模型（可选） | 在商品聚合前对召回的证据 chunk 重新排序 | 返回格式兼容当前 reranker 适配器 |
-
-`LLM_PROVIDER` 决定主对话 provider（`deepseek`、`dashscope` 或 `ark`），其余已配置的 provider 自动作为 fallback。完整选项见 `.env.example`。
-
-在仓库根目录创建 `.env`：
-
-```dotenv
-LLM_PROVIDER=dashscope
-DASHSCOPE_API_KEY=你的百炼_API_Key
-DASHSCOPE_MODEL=deepseek-v4.1-flash
-DASHSCOPE_VISION_MODEL=qwen3-vl-plus
-DASHSCOPE_EMBEDDING_MODEL=qwen3-vl-embedding
-DASHSCOPE_RERANK_MODEL=qwen3-rerank
-
-USE_HYBRID=1
-USE_RERANK=1
-```
-
-如果不使用 Reranking，设置 `USE_RERANK=0` 即可。
-
-### 3. 安装依赖并初始化数据
-
-已有 `backend/storage/amazon/v2/catalog.sqlite3` 时直接启动。首次建库需要自行提供仓库根目录下的 `amazon_dense_10k/`。以下命令离线导入，跳过模型属性核验。
-
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r backend/requirements.txt
+pip install -r backend/requirements.txt
+```
+
+### 1. 准备商品目录
+
+将已预处理的 `amazon_dense_10k/` 放在项目根目录，或准备已有的 `backend/storage/amazon/v2/catalog.sqlite3`。首次离线导入（不调用付费模型验证属性）：
+
+```bash
 (cd backend && python -m store.import_amazon --skip-verification)
 ```
 
-如需模型核验和向量索引，可在首次建库时改用 `bash scripts/build_amazon.sh`，会产生 API 费用。详见[后端说明](backend/README.md)。
+如需模型验证属性及构建向量索引，配置凭证后改用 `bash scripts/build_amazon.sh`。导入程序不会覆盖已有数据库。自定义路径与 Docker 部署见[后端文档](backend/README.md#setup)。
 
-### 4. 启动后端
+### 2. 配置与启动
+
+复制 `.env.example` 为 `.env`，配置 DeepSeek、DashScope 或 Ark 对话模型。嵌入、重排、图谱和视觉功能有各自配置要求。
 
 ```bash
 ./scripts/start_backend.sh
-```
-
-检查服务是否正常：
-
-```bash
 curl http://127.0.0.1:8000/health
 ```
 
-预期返回：
+无模型凭证时，可运行基础关键词查询：
 
-```json
-{"status":"ok"}
+```bash
+CARTPILOT_AMAZON_LLM=0 USE_RERANK=0 CARTPILOT_GRAPH=0 ./scripts/start_backend.sh
 ```
 
-开发时需要 Python 自动重载，可以使用 `./scripts/dev.sh`。
+此模式不提供完整多轮导购能力。配置兼容视觉模型并启用 `CARTPILOT_AMAZON_VISION=1` 后，可从图片提取英文搜索描述。
 
-### 5. 运行 iOS App
+### 3. 使用 API 或 iOS 客户端
+
+```bash
+curl -N http://127.0.0.1:8000/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"query":"Find smartwatches under $80, no watch bands","user_id":"local-user"}'
+```
+
+API 文档：`http://127.0.0.1:8000/docs`。
 
 ```bash
 open client/AIShoppingGuide.xcodeproj
 ```
 
-在 Xcode 中打开 **Product → Scheme → Edit Scheme → Run → Arguments**，将 `BACKEND_BASE_URL` 设置为 `http://127.0.0.1:8000`；也可以取消勾选该变量，让模拟器使用默认 localhost。
+选择 iPhone 模拟器并运行。默认后端地址为 `http://127.0.0.1:8000`，可在 Xcode Scheme 中使用 `BACKEND_BASE_URL` 覆盖。详见[客户端指南](client/README.zh-CN.md)。
 
-选择一个 iPhone 模拟器，点击 **Run**，然后尝试：
+## 评估
 
-```text
-Find smartwatches under $80, no watch bands
-```
-
-## 直接调用 API
-
-FastAPI 交互式文档位于 `http://127.0.0.1:8000/docs`。
-
-```bash
-curl -N http://127.0.0.1:8000/chat/stream \
-  -H 'Content-Type: application/json' \
-  -d '{"query":"Noise cancelling headphones under $80","user_id":"local-user"}'
-```
-
-SSE 会依次返回会话信息、执行进度、结构化工具结果、文本 token、可选偏好更新和最终 `done` 事件。
-
-## 项目结构
-
-```text
-backend/
-├── api/       # FastAPI 路由与 SSE
-├── agent/     # Router、编排器、回答生成器与工具
-├── search/    # 查询理解、过滤、BM25/RRF、视觉检索
-├── rag/       # Chroma、embedding、reranker、索引构建
-├── store/     # SQLite 商品、购物车、会话与偏好存储
-├── eval/      # 标注质量评测
-└── llm/       # 模型 API 客户端适配器
-
-client/AIShoppingGuide/
-├── GuideView.swift
-├── FrontendServices.swift
-├── ProductDetailView.swift
-├── ComparisonView.swift
-├── CartView.swift
-└── PreferenceView.swift
-
-amazon_dense_10k/  # 本地 Amazon 原始数据，单独提供
-scripts/       # 本地启动、停止、重启和开发脚本
-```
-
-## 验证
+评估体系分别验证意图理解、工具路由、检索质量、记忆和端到端延迟；开发集用于调优，测试集用于报告。
 
 ```bash
 cd backend
 ../.venv/bin/python -m pytest -q
-../.venv/bin/python -m eval.query_understanding_eval --rules
+../.venv/bin/python -m eval.query_understanding_eval --rules --split test
+../.venv/bin/python -m eval.retrieval_ablation_en --stages bm25 --split test
 ```
 
-更多实现细节见 [系统设计文档](docs/系统设计文档.md)、[backend/README.md](backend/README.md) 和 [客户端说明](client/README.zh-CN.md)。
+后两项需要已准备好的 Amazon 目录，但无需付费模型调用。其他评测模式可能需要模型凭证或可选服务。详细命令见[后端评测文档](backend/README.md#evaluations)。
 
-## 开源协议
+迁移验证（2026-12-19）：使用测试模型配置运行离线回归测试，822 项通过、21 项跳过；受限环境无法运行本地监听端口相关测试，已排除。本结果不代表真实线上推荐准确率。
 
-本项目基于 [MIT License](LICENSE) 开源。
+## 仓库结构
+
+```text
+backend/
+  agent/       意图路由、执行、工具、回答生成、记忆
+  api/         FastAPI、SSE、轮次协调
+  search/      目录解析、硬约束、词法与混合检索
+  rag/         向量索引与重排
+  graph/       可选知识图谱
+  store/       商品目录与购物状态
+  eval/        检索、路由与延迟评估
+  evals/       记忆与回答评估
+client/        SwiftUI iOS 客户端
+data/          旧版回归测试目录
+deploy/        Docker 与部署配置
+scripts/       数据构建与后端启动
+docs/          设计与工程文档
+```
+
+## 项目状态
+
+主分支保留 Amazon 迁移后的导购 Agent 基线；后续多步 Runtime 与检索实验位于独立实验分支，不影响基线运行。
+
+- [轮次生命周期与状态管理](docs/agent-turns.zh-CN.md)
+- [工程演进路线（历史设计记录）](docs/agent-engineering-roadmap.zh-CN.md)
+- [早期比赛版界面截图](assets/demo_pic.png) — 使用旧中文目录，并非当前英文 Amazon 界面。
+
+## 许可证
+
+[MIT](LICENSE)。Amazon 来源数据仍遵循其原始使用条款。
